@@ -5,7 +5,7 @@
             "src": "../../"
         },
         "sdl": {
-            "src": "github.com/zikue/valk-sdl",
+            "src": "github.com/0xlorenz/valk-sdl",
             "version": "0.1.x",
             "libs": true,
             "current": "0.1.0",
