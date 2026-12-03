@@ -28,6 +28,23 @@ class RasterGlyph {
     valid: bool (false)
 }
 
+class GposClassKern {
+    coverage: HashSet[u32] (.{})
+    class1: HashMap[u32, u32] (.{})
+    class2: HashMap[u32, u32] (.{})
+    c1_count: uint (0)
+    c2_count: uint (0)
+    values: Array[i32] (.{})
+
+    fn lookup(lg: u32, rg: u32) i32 {
+        if !this.coverage.has(lg) : return 0
+        let c1 = (this.class1.get(lg) !? 0).to(uint)
+        let c2 = (this.class2.get(rg) !? 0).to(uint)
+        if c1 >= this.c1_count || c2 >= this.c2_count : return 0
+        return this.values.get(c1 * this.c2_count + c2) !? 0
+    }
+}
+
 class TtfFont {
     data: String
     units_per_em: f32 (1000)
@@ -49,24 +66,33 @@ class TtfFont {
     cblc_off: uint (0)
     cbdt_off: uint (0)
     kern_pairs: HashMap[u64, i32] (.{})
+    gpos_class_kerns: Array[GposClassKern] (.{})
     kern_loaded: bool (false)
     valid: bool (false)
 
     static fn parse(raw: String) TtfFont {
-        let data = ttc_first_font(raw)
-        let f = TtfFont{ data: data }
-        if data.length < 12 : return f
-        let sig = ttf_u32(data, 0)
+        let f = TtfFont{ data: raw }
+        if raw.length < 12 : return f
+        // Parse TrueType Collection (.ttc) in place without copying the multi-MB font buffer
+        let base_off: uint = 0
+        if raw.length >= 16 && raw[0] == 't' && raw[1] == 't' && raw[2] == 'c' && raw[3] == 'f' {
+            let num_fonts = ttf_u32(raw, 8).to(uint)
+            if num_fonts == 0 : return f
+            base_off = ttf_u32(raw, 12).to(uint)
+            if base_off + 12 > raw.length : return f
+        }
+        let data = raw
+        let sig = ttf_u32(data, base_off)
         // Accept TrueType (0x00010000 or 'true')
         if sig != 0x00010000 && sig != 0x74727565 : return f
-        let num_tables = ttf_u16(data, 4).to(uint)
+        let num_tables = ttf_u16(data, base_off + 4).to(uint)
         let head_off: uint = 0
         let hhea_off: uint = 0
         let maxp_off: uint = 0
         let cmap_off: uint = 0
         let i: uint = 0
         while i < num_tables {
-            let rec = 12 + i * 16
+            let rec = base_off + 12 + i * 16
             if rec + 16 > data.length : break
             let tag = data.range(rec, 4)
             let off = ttf_u32(data, rec + 8).to(uint)
@@ -266,7 +292,7 @@ class TtfFont {
         let iy1 = ceil32(max_y).to(i32)
         let w = (ix1 - ix0).max(0)
         let h = (iy1 - iy0).max(0)
-        if w <= 0 || h <= 0 || w > 512 || h > 512 : return out
+        if w <= 0 || h <= 0 || w > 2048 || h > 2048 : return out
 
         // Rasterize edges into pixel coverage buffers (y=0 is top of ascent line)
         let uw = w.to(uint)
@@ -314,12 +340,18 @@ class TtfFont {
             this.load_kern_table()
             if this.kern_pairs.length == 0 : this.load_gpos_kern()
         }
-        if this.kern_pairs.length == 0 : return 0
+        if this.kern_pairs.length == 0 && this.gpos_class_kerns.length == 0 : return 0
         let lg = this.glyph_index(left_cp)
         let rg = this.glyph_index(right_cp)
         if lg == 0 || rg == 0 : return 0
         let key = (lg.to(u64) << 32) | rg.to(u64)
         let val = this.kern_pairs.get(key) !? 0
+        if val == 0 && this.gpos_class_kerns.length > 0 {
+            each this.gpos_class_kerns as ck {
+                let v = ck.lookup(lg, rg)
+                if v != 0 { val = v; break }
+            }
+        }
         if val == 0 : return 0
         let scale = px / (this.ascent - this.descent).to(f32)
         return val.to(f32) * scale
@@ -354,7 +386,8 @@ class TtfFont {
         }
     }
 
-    // Loads OpenType GPOS LookupType 2 (PairPos Format 1 explicit glyph-pair kerning)
+    // Loads OpenType GPOS LookupType 2 (PairPos Format 1 explicit pairs and Format 2 class pairs),
+    // including LookupType 9 extension subtables.
     - fn load_gpos_kern() {
         let base = this.gpos_off
         let d = this.data
@@ -368,36 +401,17 @@ class TtfFont {
             if loff + 6 > d.length { li++; continue }
             let ltype = ttf_u16(d, loff)
             let scount = ttf_u16(d, loff + 4).to(uint)
-            if ltype == 2 {
+            if ltype == 2 || ltype == 9 {
                 let si: uint = 0
                 while si < scount && loff + 6 + si * 2 + 2 <= d.length {
                     let sub = loff + ttf_u16(d, loff + 6 + si * 2).to(uint)
-                    if sub + 10 <= d.length {
-                        let pfmt = ttf_u16(d, sub)
-                        let cov = sub + ttf_u16(d, sub + 2).to(uint)
-                        let vf1 = ttf_u16(d, sub + 4)
-                        let vf2 = ttf_u16(d, sub + 6)
-                        if pfmt == 1 && vf1 == 4 && vf2 == 0 {
-                            let cov_glyphs = read_coverage(d, cov)
-                            let psc = ttf_u16(d, sub + 8).to(uint)
-                            let pi: uint = 0
-                            while pi < psc && pi < cov_glyphs.length && sub + 10 + pi * 2 + 2 <= d.length {
-                                let lg = cov_glyphs.get(pi) !? 0
-                                let pset = sub + ttf_u16(d, sub + 10 + pi * 2).to(uint)
-                                if pset + 2 <= d.length {
-                                    let pcnt = ttf_u16(d, pset).to(uint)
-                                    let k: uint = 0
-                                    while k < pcnt && pset + 2 + k * 4 + 4 <= d.length {
-                                        let rg = ttf_u16(d, pset + 2 + k * 4)
-                                        let xadv = ttf_i16(d, pset + 4 + k * 4)
-                                        if xadv != 0 : this.kern_pairs.set((lg.to(u64) << 32) | rg.to(u64), xadv)
-                                        k++
-                                    }
-                                }
-                                pi++
-                            }
-                        }
+                    if ltype == 9 {
+                        if sub + 8 > d.length { si++; continue }
+                        let ext_type = ttf_u16(d, sub + 2)
+                        if ext_type != 2 { si++; continue }
+                        sub = sub + ttf_u32(d, sub + 4).to(uint)
                     }
+                    this.load_gpos_pairpos(sub)
                     si++
                 }
             }
@@ -405,73 +419,171 @@ class TtfFont {
         }
     }
 
-    /// Decodes a color PNG bitmap glyph from a CBDT/CBLC emoji font (such as NotoColorEmoji.ttf).
+    - fn load_gpos_pairpos(sub: uint) {
+        let d = this.data
+        if sub + 10 > d.length : return
+        let pfmt = ttf_u16(d, sub)
+        let cov = sub + ttf_u16(d, sub + 2).to(uint)
+        let vf1 = ttf_u16(d, sub + 4)
+        let vf2 = ttf_u16(d, sub + 6)
+        let xadv_off = gpos_value_xadv_off(vf1)
+        if xadv_off < 0 : return
+        let sz1 = gpos_value_size(vf1)
+        let sz2 = gpos_value_size(vf2)
+        let pair_stride = 2 + sz1 + sz2
+        if pfmt == 1 {
+            let cov_glyphs = read_coverage(d, cov)
+            let psc = ttf_u16(d, sub + 8).to(uint)
+            let pi: uint = 0
+            while pi < psc && pi < cov_glyphs.length && sub + 10 + pi * 2 + 2 <= d.length {
+                let lg = cov_glyphs.get(pi) !? 0
+                let pset = sub + ttf_u16(d, sub + 10 + pi * 2).to(uint)
+                if pset + 2 <= d.length {
+                    let pcnt = ttf_u16(d, pset).to(uint)
+                    let k: uint = 0
+                    while k < pcnt && pset + 2 + k * pair_stride + pair_stride <= d.length {
+                        let rec = pset + 2 + k * pair_stride
+                        let rg = ttf_u16(d, rec)
+                        let xadv = ttf_i16(d, rec + 2 + xadv_off.to(uint))
+                        if xadv != 0 : this.kern_pairs.set((lg.to(u64) << 32) | rg.to(u64), xadv)
+                        k++
+                    }
+                }
+                pi++
+            }
+        } else if pfmt == 2 {
+            if sub + 16 > d.length : return
+            let cd1_off = sub + ttf_u16(d, sub + 8).to(uint)
+            let cd2_off = sub + ttf_u16(d, sub + 10).to(uint)
+            let c1_cnt = ttf_u16(d, sub + 12).to(uint)
+            let c2_cnt = ttf_u16(d, sub + 14).to(uint)
+            if c1_cnt == 0 || c2_cnt == 0 || c1_cnt > 4096 || c2_cnt > 4096 : return
+            let total_cells = c1_cnt * c2_cnt
+            if total_cells > 262144 : return
+            let cell_stride = sz1 + sz2
+            let table_start = sub + 16
+            if table_start + total_cells * cell_stride > d.length : return
+            let ck = GposClassKern{ c1_count: c1_cnt, c2_count: c2_cnt }
+            each read_coverage(d, cov) as g : ck.coverage.add(g)
+            ck.class1 = read_class_def(d, cd1_off)
+            ck.class2 = read_class_def(d, cd2_off)
+            let vals = Array[i32]{ 0 x total_cells }
+            let any_nonzero = false
+            let c1: uint = 0
+            while c1 < c1_cnt {
+                let c2: uint = 0
+                while c2 < c2_cnt {
+                    let idx = c1 * c2_cnt + c2
+                    let rec = table_start + idx * cell_stride
+                    let xadv = ttf_i16(d, rec + xadv_off.to(uint))
+                    if xadv != 0 {
+                        vals.set(idx, xadv) _
+                        any_nonzero = true
+                    }
+                    c2++
+                }
+                c1++
+            }
+            if any_nonzero {
+                ck.values = vals
+                this.gpos_class_kerns.append(ck)
+            }
+        }
+    }
+
+    /// Decodes a color PNG bitmap glyph from a CBDT/CBLC emoji font (such as NotoColorEmoji.ttf),
+    /// inspecting all available strikes to select the best resolution match.
     fn rasterize_color_emoji(gid: u32, px: f32) ?RasterGlyph {
         if this.cblc_off == 0 || this.cbdt_off == 0 : return null
         let d = this.data
         let cblc = this.cblc_off
         if cblc + 8 > d.length : return null
-        let num_sizes = ttf_u32(d, cblc + 4).to(uint)
-        if num_sizes == 0 || cblc + 8 + 48 > d.length : return null
-        // Inspect the first strike's index subtable array
-        let arr_off = cblc + ttf_u32(d, cblc + 8).to(uint)
-        let num_sub = ttf_u32(d, cblc + 16).to(uint)
-        let si: uint = 0
-        while si < num_sub && arr_off + si * 8 + 8 <= d.length {
-            let rec = arr_off + si * 8
-            let first_g = ttf_u16(d, rec)
-            let last_g = ttf_u16(d, rec + 2)
-            if gid >= first_g && gid <= last_g {
-                let sub = arr_off + ttf_u32(d, rec + 4).to(uint)
-                if sub + 8 > d.length : break
-                let idx_fmt = ttf_u16(d, sub)
-                let img_fmt = ttf_u16(d, sub + 2)
-                let img_base = this.cbdt_off + ttf_u32(d, sub + 4).to(uint)
-                let glyph_off: uint = 0
-                let glyph_len: uint = 0
-                if idx_fmt == 1 {
-                    let at = sub + 8 + (gid - first_g).to(uint) * 4
-                    if at + 8 <= d.length {
-                        let o0 = ttf_u32(d, at).to(uint)
-                        let o1 = ttf_u32(d, at + 4).to(uint)
-                        glyph_off = img_base + o0
-                        if o1 > o0 : glyph_len = o1 - o0
+        let num_sizes = ttf_u32(d, cblc + 4).to(uint).min(64)
+        if num_sizes == 0 : return null
+        // Order strikes by closeness to requested `px` (prefer smallest strike >= px, else largest strike)
+        let strike_order = Array[uint]{}
+        let s: uint = 0
+        while s < num_sizes && cblc + 8 + (s + 1) * 48 <= d.length {
+            strike_order.append(s)
+            s++
+        }
+        if strike_order.length == 0 : return null
+        // Insertion sort strike indices by preference score (tiny array, <= 64)
+        let si_sort: uint = 1
+        while si_sort < strike_order.length {
+            let cur = strike_order.get(si_sort) !!
+            let cur_score = strike_score(d, cblc + 8 + cur * 48, px)
+            let j = si_sort
+            while j > 0 {
+                let prev = strike_order.get(j - 1) !!
+                if strike_score(d, cblc + 8 + prev * 48, px) <= cur_score : break
+                strike_order.set(j, prev) _
+                j--
+            }
+            strike_order.set(j, cur) _
+            si_sort++
+        }
+        each strike_order as strike_idx {
+            let rec_base = cblc + 8 + strike_idx * 48
+            let arr_off = cblc + ttf_u32(d, rec_base).to(uint)
+            let num_sub = ttf_u32(d, rec_base + 8).to(uint)
+            let si: uint = 0
+            while si < num_sub && arr_off + si * 8 + 8 <= d.length {
+                let rec = arr_off + si * 8
+                let first_g = ttf_u16(d, rec)
+                let last_g = ttf_u16(d, rec + 2)
+                if gid >= first_g && gid <= last_g {
+                    let sub = arr_off + ttf_u32(d, rec + 4).to(uint)
+                    if sub + 8 > d.length : break
+                    let idx_fmt = ttf_u16(d, sub)
+                    let img_fmt = ttf_u16(d, sub + 2)
+                    let img_base = this.cbdt_off + ttf_u32(d, sub + 4).to(uint)
+                    let glyph_off: uint = 0
+                    let glyph_len: uint = 0
+                    if idx_fmt == 1 {
+                        let at = sub + 8 + (gid - first_g).to(uint) * 4
+                        if at + 8 <= d.length {
+                            let o0 = ttf_u32(d, at).to(uint)
+                            let o1 = ttf_u32(d, at + 4).to(uint)
+                            glyph_off = img_base + o0
+                            if o1 > o0 : glyph_len = o1 - o0
+                        }
+                    } else if idx_fmt == 3 {
+                        let at = sub + 8 + (gid - first_g).to(uint) * 2
+                        if at + 4 <= d.length {
+                            let o0 = ttf_u16(d, at).to(uint)
+                            let o1 = ttf_u16(d, at + 2).to(uint)
+                            glyph_off = img_base + o0
+                            if o1 > o0 : glyph_len = o1 - o0
+                        }
                     }
-                } else if idx_fmt == 3 {
-                    let at = sub + 8 + (gid - first_g).to(uint) * 2
-                    if at + 4 <= d.length {
-                        let o0 = ttf_u16(d, at).to(uint)
-                        let o1 = ttf_u16(d, at + 2).to(uint)
-                        glyph_off = img_base + o0
-                        if o1 > o0 : glyph_len = o1 - o0
-                    }
-                }
-                // CBDT format 17 (small metrics + PNG) or 18 (big metrics + PNG) or 19 (PNG only)
-                let hdr_size: uint = img_fmt == 17 ? 5 : (img_fmt == 18 ? 8 : (img_fmt == 19 ? 0 : 999))
-                if glyph_len > hdr_size + 4 && glyph_off + hdr_size + 4 <= d.length {
-                    let png_len = ttf_u32(d, glyph_off + hdr_size).to(uint)
-                    let png_start = glyph_off + hdr_size + 4
-                    if png_len > 0 && png_start + png_len <= d.length {
-                        let decoded = image.decode(d.range(png_start, png_len)) !? null
-                        if isset(decoded) {
-                            let target = round32(px).to(uint).max(4).min(256)
-                            let scaled = decoded.to_rgba().resize(target, target) !? decoded.to_rgba()
-                            return RasterGlyph{
-                                width: scaled.width.to(i32),
-                                height: scaled.height.to(i32),
-                                offset_x: 0,
-                                offset_y: 0,
-                                advance: scaled.width.to(f32),
-                                is_color: true,
-                                rgba: scaled.pixels,
-                                valid: true
+                    // CBDT format 17 (small metrics + PNG) or 18 (big metrics + PNG) or 19 (PNG only)
+                    let hdr_size: uint = img_fmt == 17 ? 5 : (img_fmt == 18 ? 8 : (img_fmt == 19 ? 0 : 999))
+                    if glyph_len > hdr_size + 4 && glyph_off + hdr_size + 4 <= d.length {
+                        let png_len = ttf_u32(d, glyph_off + hdr_size).to(uint)
+                        let png_start = glyph_off + hdr_size + 4
+                        if png_len > 0 && png_start + png_len <= d.length {
+                            let decoded = image.decode(d.range(png_start, png_len)) !? null
+                            if isset(decoded) {
+                                let target = round32(px).to(uint).max(4).min(512)
+                                let scaled = decoded.to_rgba().resize(target, target) !? decoded.to_rgba()
+                                return RasterGlyph{
+                                    width: scaled.width.to(i32),
+                                    height: scaled.height.to(i32),
+                                    offset_x: 0,
+                                    offset_y: 0,
+                                    advance: scaled.width.to(f32),
+                                    is_color: true,
+                                    rgba: scaled.pixels,
+                                    valid: true
+                                }
                             }
                         }
                     }
+                    break
                 }
-                break
+                si++
             }
-            si++
         }
         return null
     }
@@ -845,7 +957,7 @@ fn read_coverage(d: String, off: uint) Array[u32] {
             let start_g = ttf_u16(d, off + 4 + i * 6)
             let end_g = ttf_u16(d, off + 6 + i * 6)
             let g = start_g
-            while g <= end_g && out.length < 4096 {
+            while g <= end_g && out.length < 65536 {
                 out.append(g)
                 g++
             }
@@ -853,4 +965,67 @@ fn read_coverage(d: String, off: uint) Array[u32] {
         }
     }
     return out
+}
+
+fn read_class_def(d: String, off: uint) HashMap[u32, u32] {
+    let out = HashMap[u32, u32]{}
+    if off + 4 > d.length : return out
+    let fmt = ttf_u16(d, off)
+    if fmt == 1 {
+        if off + 6 > d.length : return out
+        let start_g = ttf_u16(d, off + 2)
+        let cnt = ttf_u16(d, off + 4).to(uint).min(65536)
+        let i: uint = 0
+        while i < cnt && off + 6 + i * 2 + 2 <= d.length {
+            let cls = ttf_u16(d, off + 6 + i * 2)
+            if cls != 0 : out.set(start_g + i.to(u32), cls)
+            i++
+        }
+    } else if fmt == 2 {
+        let cnt = ttf_u16(d, off + 2).to(uint)
+        let i: uint = 0
+        let total: uint = 0
+        while i < cnt && off + 4 + i * 6 + 6 <= d.length && total < 65536 {
+            let start_g = ttf_u16(d, off + 4 + i * 6)
+            let end_g = ttf_u16(d, off + 6 + i * 6)
+            let cls = ttf_u16(d, off + 8 + i * 6)
+            if cls != 0 {
+                let g = start_g
+                while g <= end_g && total < 65536 {
+                    out.set(g, cls)
+                    g++
+                    total++
+                }
+            }
+            i++
+        }
+    }
+    return out
+}
+
+fn gpos_value_size(vf: u32) uint {
+    let bits = vf & 0xff
+    let sz: uint = 0
+    let b: u32 = 1
+    while b <= 0x80 {
+        if (bits & b) != 0 : sz += 2
+        b = b << 1
+    }
+    return sz
+}
+
+fn gpos_value_xadv_off(vf: u32) int {
+    if (vf & 4) == 0 : return -1
+    let off = 0
+    if (vf & 1) != 0 : off += 2
+    if (vf & 2) != 0 : off += 2
+    return off
+}
+
+fn strike_score(d: String, rec_base: uint, px: f32) f32 {
+    if rec_base + 46 > d.length : return 1e9
+    let ppem = d[rec_base + 45].to(f32)
+    if ppem <= 0 : return 1e9
+    if ppem >= px : return ppem - px
+    return 1000.0 + (px - ppem)
 }

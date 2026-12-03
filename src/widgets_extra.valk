@@ -1,3 +1,5 @@
+use valk.math
+
 // Batteries-included desktop widgets: SplitPane, ToastStack, CommandPalette,
 // Table, TreeView, Combobox, MultiSelect, NumberInput, Collapsible, ColorPicker, DatePicker.
 
@@ -216,6 +218,15 @@
         let list = this.filtered()
         if this.highlighted >= list.length && list.length > 0 : this.highlighted = list.length - 1
         this.query.on_submit = fn(txt) { this.run_selected() }
+        this.query.on_key_down = fn(e) {
+            if e.key == .down && list.length > 0 {
+                this.highlighted = (this.highlighted + 1) % list.length
+                e.stop_propagation()
+            } else if e.key == .up && list.length > 0 {
+                this.highlighted = this.highlighted == 0 ? list.length - 1 : this.highlighted - 1
+                e.stop_propagation()
+            }
+        }
 
         let rows = div().max_h(320).overflow_y_scroll().p(4).gap(2)
         if list.length == 0 {
@@ -310,8 +321,20 @@ fn fuzzy_score(query: String, text: String) int {
     ~+ id: String (next_widget_id("table"))
     - order: Array[uint] (.{})
     - order_rows_len: uint (0)
+    - order_dirty: bool (true)
     - drag_start_x: f32 (0)
     - drag_start_w: f32 (0)
+
+    /// Marks the cached sort order stale (call after mutating `rows` in place).
+    + fn invalidate() {
+        this.order_dirty = true
+    }
+
+    /// Replaces `rows` and invalidates the cached sort order.
+    + fn set_rows(rows: Array[Array[String]]) {
+        this.rows = rows
+        this.order_dirty = true
+    }
 
     + fn sort_by(col: uint) {
         let sc = this.sort_col
@@ -325,32 +348,61 @@ fn fuzzy_score(query: String, text: String) int {
     }
 
     - fn ensure_order() {
-        if this.order.length == this.rows.length && this.order_rows_len == this.rows.length : return
+        if !this.order_dirty && this.order.length == this.rows.length && this.order_rows_len == this.rows.length : return
         this.rebuild_order()
     }
 
     - fn rebuild_order() {
+        let n = this.rows.length
         this.order.clear()
-        each 0 .. this.rows.length as i : this.order.append(i)
-        this.order_rows_len = this.rows.length
+        each 0 .. n as i : this.order.append(i)
+        this.order_rows_len = n
+        this.order_dirty = false
         let sc = this.sort_col ?! return
+        if n <= 1 : return
         let asc = this.sort_asc
-        // Insertion sort on row indices
-        let i: uint = 1
-        while i < this.order.length {
-            let idx = this.order.get(i) !!
-            let val = this.cell_value(idx, sc)
-            let j = i
-            while j > 0 {
-                let prev_idx = this.order.get(j - 1) !!
-                let pv = this.cell_value(prev_idx, sc)
-                let cmp = compare_str(pv, val)
-                if asc ? cmp <= 0 : cmp >= 0 : break
-                this.order.set(j, prev_idx) _
-                j--
+        // Cache sort column strings once, then run O(N log N) stable iterative merge sort
+        let keys = Array[String]{}
+        each 0 .. n as i : keys.append(this.cell_value(i, sc))
+        let buf = Array[uint]{ 0 x n }
+        let width: uint = 1
+        while width < n {
+            let left: uint = 0
+            while left < n {
+                let mid = (left + width).min(n)
+                let right = (left + width * 2).min(n)
+                let i = left
+                let j = mid
+                let k = left
+                while i < mid && j < right {
+                    let ai = this.order.get(i) !!
+                    let bj = this.order.get(j) !!
+                    let cmp = compare_str(keys.get(ai) !? "", keys.get(bj) !? "")
+                    if asc ? cmp <= 0 : cmp >= 0 {
+                        buf.set(k, ai) _
+                        i++
+                    } else {
+                        buf.set(k, bj) _
+                        j++
+                    }
+                    k++
+                }
+                while i < mid {
+                    buf.set(k, this.order.get(i) !!) _
+                    i++; k++
+                }
+                while j < right {
+                    buf.set(k, this.order.get(j) !!) _
+                    j++; k++
+                }
+                let m = left
+                while m < right {
+                    this.order.set(m, buf.get(m) !!) _
+                    m++
+                }
+                left += width * 2
             }
-            this.order.set(j, idx) _
-            i++
+            width *= 2
         }
     }
 
@@ -362,7 +414,12 @@ fn fuzzy_score(query: String, text: String) int {
     + fn render(win: Window) Div {
         let t = win.theme
         this.ensure_order()
-        let header = div().role(.row).flex().h(34).bg(t.elevated).border_b(1).border_color(t.border).flex_shrink_0()
+        let total_w: f32 = 0
+        each this.columns as col : total_w += col.width + 5
+        let rows_id = this.id + "/rows"
+        let prev_rows = win.find(rows_id)
+        let sx: f32 = isset(prev_rows) ? prev_rows.scroll_x : 0
+        let header_row = div().role(.row).flex().h(34).min_w(total_w).ml(-sx)
         each this.columns as col, ci {
             let sc = this.sort_col
             let is_sorted = isset(sc) && sc == ci
@@ -385,13 +442,21 @@ fn fuzzy_score(query: String, text: String) int {
                 .on_drag(fn(e) {
                     col.width = (this.drag_start_w + (e.x - this.drag_start_x)).max(col.min_width)
                 })
-            header.child(cell).child(resizer)
+            header_row.child(cell).child(resizer)
         }
+        let header = div().h(34).bg(t.elevated).border_b(1).border_color(t.border).overflow_hidden().flex_shrink_0()
+            .on_scroll(fn(e) {
+                if e.dx != 0 {
+                    win.scroll_by(rows_id, e.dx, 0)
+                    e.stop_propagation()
+                }
+            })
+            .child(header_row)
 
-        let body = uniform_list(win, this.id + "/rows", this.order.length, this.row_height, fn(vi) {
+        let body = uniform_list(win, rows_id, this.order.length, this.row_height, fn(vi) {
             let ri = this.order.get(vi) !? vi
             let selected = this.selected_rows.has(ri)
-            let row = div().role(.row).aria_selected(selected).flex().items_center()
+            let row = div().role(.row).aria_selected(selected).flex().items_center().min_w(total_w)
                 .bg(selected ? t.accent.opacity(0.2) : (vi % 2 == 0 ? t.surface : t.background))
                 .border_b(1).border_color(t.border.opacity(0.4)).cursor_pointer()
                 .hover(fn(s) { if !selected : s.bg(t.elevated.opacity(0.6)) })
@@ -410,7 +475,7 @@ fn fuzzy_score(query: String, text: String) int {
                 row.child(cell.child(txt))
             }
             return row
-        }).flex_1()
+        }).overflow_scroll().flex_1()
 
         return div().id(this.id).role(.table).flex_col().border(1).border_color(t.border).rounded(t.radius).overflow_hidden()
             .child(header)
@@ -463,7 +528,8 @@ struct FlatTreeRow {
 
     - fn flatten() Array[FlatTreeRow] {
         let out = Array[FlatTreeRow]{}
-        each this.roots as r : collect_tree_rows(r, 0, out)
+        let visiting = Array[TreeNode]{}
+        each this.roots as r : collect_tree_rows(r, 0, out, visiting)
         return out
     }
 
@@ -478,7 +544,17 @@ struct FlatTreeRow {
         let fh = this.handle ?? win.focus_handle()
         this.handle = fh
         let flat = this.flatten()
-        let box = div().id(this.id).role(.tree).track_focus(fh).p(4).gap(1).overflow_y_scroll()
+        let stride: f32 = 29
+        let scroll: f32 = 0
+        let viewport = win.height.max(0)
+        let prev = win.find(this.id)
+        if isset(prev) {
+            scroll = prev.scroll_y.max(0)
+            viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h.max(0)
+        }
+        let first = floor32(scroll / stride).to(uint).min(flat.length)
+        let last = (first + ceil32(viewport / stride).to(uint) + 2).min(flat.length)
+        let box = div().id(this.id).role(.tree).track_focus(fh).p(4).overflow_y_scroll()
             .on_key_down(fn(e) {
                 if flat.length == 0 : return
                 let cur: uint = 0
@@ -491,8 +567,8 @@ struct FlatTreeRow {
                     this.select((flat.get(next) !!).node)
                     e.stop_propagation()
                 } else if e.key == .up {
-                    let prev = found ? (cur > 0 ? cur - 1 : 0) : flat.length - 1
-                    this.select((flat.get(prev) !!).node)
+                    let prev_i = found ? (cur > 0 ? cur - 1 : 0) : flat.length - 1
+                    this.select((flat.get(prev_i) !!).node)
                     e.stop_propagation()
                 } else if e.key == .right && found {
                     let node = (flat.get(cur) !!).node
@@ -508,12 +584,14 @@ struct FlatTreeRow {
                     e.stop_propagation()
                 }
             })
-        each flat as item {
+        if first > 0 : box.child(div().h(first.to(f32) * stride).flex_shrink_0())
+        each first .. last - first as idx {
+            let item = flat.get(idx) !!
             let node = item.node
             let has_kids = node.children.length > 0
             let selected = node.id == this.selected_id
             let row = div().id(this.id + "/" + node.id).role(.treeitem).aria_selected(selected)
-                .flex().items_center().gap(6).h(28).pr(8).pl(8 + item.depth.to(f32) * 16).rounded(t.radius).cursor_pointer()
+                .flex().items_center().gap(6).h(28).mb(1).flex_shrink_0().pr(8).pl(8 + item.depth.to(f32) * 16).rounded(t.radius).cursor_pointer()
                 .when(selected, fn(d) { d.bg(t.accent.opacity(0.22)) })
                 .hover(fn(s) { if !selected : s.bg(t.elevated) })
                 .on_click(fn(e) {
@@ -531,15 +609,25 @@ struct FlatTreeRow {
             row.child(div().flex_1().truncate().text_sm().text_color(t.text).child(node.label))
             box.child(row)
         }
+        if last < flat.length : box.child(div().h((flat.length - last).to(f32) * stride).flex_shrink_0())
         return box
     }
 }
 
-fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
+value MAX_TREE_DEPTH (64)
+value MAX_TREE_ROWS (100000)
+
+fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting: Array[TreeNode]) {
+    if depth >= MAX_TREE_DEPTH || out.length >= MAX_TREE_ROWS : return
+    each visiting as anc {
+        if anc == n : return
+    }
+    visiting.append(n)
     out.append(.{ node: n, depth: depth })
     if n.expanded {
-        each n.children as c : collect_tree_rows(c, depth + 1, out)
+        each n.children as c : collect_tree_rows(c, depth + 1, out, visiting)
     }
+    visiting.pop_last() _
 }
 
 // ---- Combobox (searchable select) & MultiSelect ----
@@ -554,6 +642,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
     + on_change: ?fn(uint, String)() (null)
     ~+ id: String (next_widget_id("combobox"))
     + search: TextInput (TextInput.new("Filter…"))
+    ~+ highlighted: uint (0)
     popup: Popup (Popup{})
 
     + static fn new(options: Array[String]) Combobox {
@@ -576,22 +665,44 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
     + fn render(win: Window) Div {
         let t = win.theme
         let q = this.search.text.trim().lower()
+        let filtered = Array[uint]{}
+        each this.options as opt, i {
+            if q.length == 0 || opt.lower().contains(q) : filtered.append(i)
+        }
+        if filtered.length == 0 : this.highlighted = 0
+        else if this.highlighted >= filtered.length : this.highlighted = filtered.length - 1
+        this.search.on_key_down = fn(e) {
+            if e.key == .down && filtered.length > 0 {
+                this.highlighted = (this.highlighted + 1) % filtered.length
+                e.stop_propagation()
+            } else if e.key == .up && filtered.length > 0 {
+                this.highlighted = this.highlighted == 0 ? filtered.length - 1 : this.highlighted - 1
+                e.stop_propagation()
+            }
+        }
+        this.search.on_submit = fn(txt) {
+            if filtered.length > 0 {
+                let idx = filtered.get(this.highlighted.min(filtered.length - 1)) !? 0
+                this.select(idx)
+            }
+        }
         let list = div().w(this.width).p(6).gap(4).bg(t.elevated).border(1).border_color(t.border)
             .rounded(t.radius + 2).shadow_lg().text_sm()
             .child(this.search.render(win))
         let rows = div().max_h(220).overflow_y_scroll().gap(1)
-        let count: uint = 0
-        each this.options as opt, i {
-            if q.length > 0 && !opt.lower().contains(q) : continue
-            count++
-            let chosen = isset(this.selected) && this.selected == i
+        each filtered as opt_idx, fi {
+            let opt = this.options.get(opt_idx) !? ""
+            let chosen = isset(this.selected) && this.selected == opt_idx
+            let is_hl = fi == this.highlighted
             rows.child(div().role(.option).aria_selected(chosen).flex().items_center().gap(8).h(28).px(8).rounded(t.radius).cursor_pointer()
+                .when(is_hl, fn(d) { d.bg(t.accent.opacity(0.22)) })
                 .hover(fn(s) { s.bg(t.accent.opacity(0.18)) })
-                .on_click(fn(e) { this.select(i) })
+                .on_hover_enter(fn() { this.highlighted = fi })
+                .on_click(fn(e) { this.select(opt_idx) })
                 .child(div().flex_1().truncate().child(opt))
                 .child(icon(.check, 13).when(!chosen, fn(d) { d.invisible() })))
         }
-        if count == 0 : rows.child(div().p(8).text_xs().text_color(t.muted).child("No matches"))
+        if filtered.length == 0 : rows.child(div().p(8).text_xs().text_color(t.muted).child("No matches"))
         list.child(rows)
         let label = this.value.length > 0 ? this.value : this.placeholder
         return div().id(this.id).role(.combobox).aria_expanded(this.popup.open).disabled(this.disabled)
@@ -603,6 +714,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
                 else {
                     let b = win.bounds_of(this.id) ?? Bounds{ x: win.mouse_x, y: win.mouse_y }
                     this.search.set_text("")
+                    this.highlighted = 0
                     this.popup.open_below(b)
                     this.search.focus_handle(win).focus()
                 }
@@ -690,7 +802,8 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
 
 // ---- NumberInput ----
 
-/// Numeric input with +/- stepper buttons, min/max/step clamping, and horizontal drag-to-scrub.
+/// Numeric input with +/- stepper buttons, keyboard focus & direct numeric typing, arrow-key
+/// stepping, min/max/step clamping, and horizontal drag-to-scrub.
 + class NumberInput {
     + value: f64 (0)
     + min: f64 (-1000000)
@@ -699,11 +812,22 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
     + disabled: bool (false)
     + on_change: ?fn(f64)() (null)
     ~+ id: String (next_widget_id("num"))
+    - handle: ?FocusHandle (null)
+    - editing: bool (false)
+    - edit_text: String ("")
     - scrub_start_x: f32 (0)
     - scrub_start_val: f64 (0)
 
     + static fn new(value: f64 (0), min: f64 (-1000000), max: f64 (1000000), step: f64 (1)) NumberInput {
-        return NumberInput{ value: value, min: min, max: max, step: step }
+        return NumberInput{ value: value.max(min).min(max), min: min, max: max, step: step }
+    }
+
+    + fn focus_handle(win: Window) FocusHandle {
+        let h = this.handle
+        if isset(h) : return h
+        let created = win.focus_handle()
+        this.handle = created
+        return created
     }
 
     + fn set(v: f64) {
@@ -714,25 +838,104 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
         if isset(cb) : cb(this.value)
     }
 
-    + fn increment() { this.set(this.value + this.step) }
-    + fn decrement() { this.set(this.value - this.step) }
+    + fn increment() {
+        this.editing = false
+        this.set(this.value + this.step)
+    }
+
+    + fn decrement() {
+        this.editing = false
+        this.set(this.value - this.step)
+    }
+
+    - fn commit_edit() {
+        if !this.editing : return
+        let txt = this.edit_text.trim()
+        this.editing = false
+        this.edit_text = ""
+        if txt.length == 0 : return
+        let parsed = txt.to(f64) ! return
+        this.set(parsed)
+    }
 
     + fn render(win: Window) Div {
         let t = win.theme
-        let label = format_number(this.value)
-        return div().id(this.id).disabled(this.disabled).flex().items_center().h(32)
-            .bg(t.surface).border(1).border_color(t.border).rounded(t.radius).overflow_hidden()
+        let fh = this.focus_handle(win)
+        let focused = fh.is_focused()
+        let label = this.editing ? this.edit_text : format_number(this.value)
+        return div().id(this.id).role(.textbox).aria_value(this.value.to(f32)).disabled(this.disabled)
+            .flex().items_center().h(32)
+            .bg(t.surface).border(1).border_color(focused ? t.accent : t.border).rounded(t.radius).overflow_hidden()
             .child(div().w(28).h_full().center().cursor_pointer().border_r(1).border_color(t.border)
                 .hover(fn(s) { s.bg(t.elevated) })
                 .on_click(fn(e) { this.decrement() })
                 .child(icon(.minus, 13)))
             .child(div().flex_1().min_w(48).h_full().center().px(8).cursor(.resize_ew).text_sm().text_color(t.text)
+                .track_focus(fh)
+                .on_blur(fn() { this.commit_edit() })
+                .on_key_down(fn(e) {
+                    if e.key == .up {
+                        this.commit_edit()
+                        this.increment()
+                        e.stop_propagation()
+                    } else if e.key == .down {
+                        this.commit_edit()
+                        this.decrement()
+                        e.stop_propagation()
+                    } else if e.key == .page_up {
+                        this.commit_edit()
+                        this.set(this.value + this.step * 10.0)
+                        e.stop_propagation()
+                    } else if e.key == .page_down {
+                        this.commit_edit()
+                        this.set(this.value - this.step * 10.0)
+                        e.stop_propagation()
+                    } else if e.key == .enter {
+                        this.commit_edit()
+                        e.stop_propagation()
+                    } else if e.key == .escape {
+                        this.editing = false
+                        this.edit_text = ""
+                        e.stop_propagation()
+                    } else if e.key == .backspace {
+                        if !this.editing {
+                            this.editing = true
+                            this.edit_text = format_number(this.value)
+                        }
+                        if this.edit_text.length > 0 {
+                            this.edit_text = this.edit_text.range(0, this.edit_text.length - 1)
+                        }
+                        e.stop_propagation()
+                    }
+                })
+                .on_input(fn(txt) {
+                    let i: uint = 0
+                    let added = false
+                    while i < txt.length {
+                        let c = txt[i]
+                        if (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' {
+                            if !this.editing {
+                                this.editing = true
+                                this.edit_text = ""
+                            }
+                            this.edit_text += txt.range(i, 1)
+                            added = true
+                        }
+                        i++
+                    }
+                    if added {
+                        let parsed = this.edit_text.to(f64) ! return
+                        this.set(parsed)
+                    }
+                })
                 .on_mouse_down(fn(e) {
+                    this.commit_edit()
                     this.scrub_start_x = e.x
                     this.scrub_start_val = this.value
                 })
                 .on_drag(fn(e) {
-                    let steps = round32((e.x - this.scrub_start_x) / 6.0).to(f64)
+                    this.editing = false
+                    let steps = math.round(((e.x - this.scrub_start_x) / 6.0).to(f64))
                     this.set(this.scrub_start_val + steps * this.step)
                 })
                 .child(label))
@@ -744,9 +947,11 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow]) {
 }
 
 fn format_number(v: f64) String {
-    let r = round32(v.to(f32)).to(f64)
-    if (v - r).abs() < 0.0001 : return "%{r.to(int)}"
-    let scaled = round32((v * 100.0).to(f32)) / 100.0
+    let r = math.round(v)
+    if (v - r).abs() < 0.0000001 && r >= -9007199254740992.0 && r <= 9007199254740992.0 {
+        return "%{r.to(i64)}"
+    }
+    let scaled = math.round(v * 1000000.0) / 1000000.0
     return "%{scaled}"
 }
 
@@ -875,17 +1080,21 @@ fn color_hex(c: Color) String {
     + on_change: ?fn(int, int, int)() (null)
 
     + static fn new(year: int, month: int, day: int) DatePicker {
-        return DatePicker{ year: year, month: month.max(1).min(12), day: day.max(1).min(31) }
+        let m = month.max(1).min(12)
+        let max_d = days_in_month(year, m)
+        return DatePicker{ year: year, month: m, day: day.max(1).min(max_d) }
     }
 
     + fn prev_month() {
         if this.month <= 1 { this.month = 12; this.year-- }
         else : this.month--
+        this.day = this.day.max(1).min(days_in_month(this.year, this.month))
     }
 
     + fn next_month() {
         if this.month >= 12 { this.month = 1; this.year++ }
         else : this.month++
+        this.day = this.day.max(1).min(days_in_month(this.year, this.month))
     }
 
     + fn select_day(d: int) {

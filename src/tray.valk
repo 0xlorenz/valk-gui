@@ -10,15 +10,20 @@ extern fn SDL_SetTrayTooltip(tray: ?ptr, tooltip: ?cstring) void;
 extern fn SDL_CreateTrayMenu(tray: ?ptr) ?ptr;
 extern fn SDL_InsertTrayEntryAt(menu: ?ptr, pos: i32, label: ?cstring, flags: u32) ?ptr;
 extern fn SDL_SetTrayEntryCallback(entry: ?ptr, callback: ?fnptr(?ptr, ?ptr)(), userdata: ?ptr) void;
+extern fn SDL_SetTrayEntryChecked(entry: ?ptr, checked: bool) void;
+extern fn SDL_GetTrayEntryChecked(entry: ?ptr) bool;
+extern fn SDL_SetTrayEntryEnabled(entry: ?ptr, enabled: bool) void;
 extern fn SDL_DestroyTray(tray: ?ptr) void;
 extern fn SDL_CreateSurfaceFrom(width: i32, height: i32, format: u32, pixels: ?ptr, pitch: i32) ?ptr;
 extern fn SDL_DestroySurface(surface: ?ptr) void;
 
 value SDL_TRAYENTRY_BUTTON (0x00000001)
 value SDL_TRAYENTRY_CHECKBOX (0x00000002)
+value SDL_TRAYENTRY_CHECKED (0x40000000)
 value SDL_TRAYENTRY_DISABLED (0x80000000)
 
 global tray_callbacks: HashMap[uint, fn()()] (.{})
+global tray_toggle_callbacks: HashMap[uint, fn(bool)()] (.{})
 global next_tray_cb_id: uint (0)
 
 fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
@@ -28,23 +33,41 @@ fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
     cb()
 }
 
+fn sdl_tray_toggle_cb(userdata: ?ptr, entry: ?ptr) {
+    if !isset(userdata) : return
+    let id = userdata.@cast(uint)
+    let cb = tray_toggle_callbacks.get(id) ! return
+    let checked = false
+    if isset(entry) {
+        @unsafe
+        checked = SDL_GetTrayEntryChecked(entry)
+    }
+    cb(checked)
+}
+
+fn load_tray_rgba(icon_path: String, icon_png: String) ?image.Image {
+    let decoded: ?image.Image = null
+    if icon_path.length > 0 && fs.is_file(icon_path) {
+        decoded = image.read(icon_path) !? null
+    } else if icon_png.length > 0 {
+        decoded = image.decode(icon_png) !? null
+    }
+    return isset(decoded) ? decoded.to_rgba() : null
+}
+
 /// A native OS system tray / status bar icon with a popup menu.
 + class TrayIcon {
     handle: ?ptr (null)
     menu_handle: ?ptr (null)
+    entries: Array[?ptr] (.{})
     cb_ids: Array[uint] (.{})
+    toggle_cb_ids: Array[uint] (.{})
     ~+ tooltip: String ("")
 
     /// Creates a system tray icon with optional `tooltip` and optional icon file path or PNG bytes.
     + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String ("")) ?TrayIcon {
         let surf: ?ptr = null
-        let decoded: ?image.Image = null
-        if icon_path.length > 0 && fs.is_file(icon_path) {
-            decoded = image.read(icon_path) !? null
-        } else if icon_png.length > 0 {
-            decoded = image.decode(icon_png) !? null
-        }
-        let rgba: ?image.Image = isset(decoded) ? decoded.to_rgba() : null
+        let rgba = load_tray_rgba(icon_path, icon_png)
         if isset(rgba) && rgba.width > 0 && rgba.height > 0 {
             @unsafe
             surf = SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32))
@@ -62,6 +85,21 @@ fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
         return TrayIcon{ handle: h, menu_handle: m, tooltip: tooltip }
     }
 
+    /// Updates the tray icon image from a file path or raw PNG bytes.
+    + fn set_icon(icon_path: String (""), icon_png: String ("")) bool {
+        let h = this.handle ?! return false
+        let rgba = load_tray_rgba(icon_path, icon_png) ?! return false
+        if rgba.width == 0 || rgba.height == 0 : return false
+        @unsafe
+        let surf = SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32))
+        if !isset(surf) : return false
+        @unsafe
+        SDL_SetTrayIcon(h, surf)
+        @unsafe
+        SDL_DestroySurface(surf)
+        return true
+    }
+
     /// Updates the tray icon's hover tooltip.
     + fn set_tooltip(text: String) {
         this.tooltip = text
@@ -77,6 +115,7 @@ fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
         @unsafe
         let entry = SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags)
         if !isset(entry) : return
+        this.entries.append(entry)
         next_tray_cb_id++
         let id = next_tray_cb_id
         tray_callbacks.set(id, on_click)
@@ -85,11 +124,52 @@ fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
         SDL_SetTrayEntryCallback(entry, sdl_tray_entry_cb, id.@cast(?ptr))
     }
 
+    /// Adds a checkable toggle item to the tray popup menu; `on_toggle` receives the new checked state.
+    + fn add_checkbox(label: String, checked: bool, on_toggle: fn(bool)(), disabled: bool (false)) {
+        let m = this.menu_handle ?! return
+        let flags: u32 = SDL_TRAYENTRY_CHECKBOX | (checked ? SDL_TRAYENTRY_CHECKED : 0) | (disabled ? SDL_TRAYENTRY_DISABLED : 0)
+        @unsafe
+        let entry = SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags)
+        if !isset(entry) : return
+        this.entries.append(entry)
+        next_tray_cb_id++
+        let id = next_tray_cb_id
+        tray_toggle_callbacks.set(id, on_toggle)
+        this.toggle_cb_ids.append(id)
+        @unsafe
+        SDL_SetTrayEntryCallback(entry, sdl_tray_toggle_cb, id.@cast(?ptr))
+    }
+
+    /// Sets the checked state of the menu entry at `index` (0-based across items, checkboxes, and separators).
+    + fn set_checked(index: uint, checked: bool) {
+        let entry = this.entries.get(index) ! return
+        if !isset(entry) : return
+        @unsafe
+        SDL_SetTrayEntryChecked(entry, checked)
+    }
+
+    /// Returns whether the checkbox menu entry at `index` is currently checked.
+    + fn is_checked(index: uint) bool {
+        let entry = this.entries.get(index) ! return false
+        if !isset(entry) : return false
+        @unsafe
+        return SDL_GetTrayEntryChecked(entry)
+    }
+
+    /// Enables or disables the menu entry at `index`.
+    + fn set_enabled(index: uint, enabled: bool) {
+        let entry = this.entries.get(index) ! return
+        if !isset(entry) : return
+        @unsafe
+        SDL_SetTrayEntryEnabled(entry, enabled)
+    }
+
     /// Adds a visual separator line to the tray popup menu.
     + fn add_separator() {
         let m = this.menu_handle ?! return
         @unsafe
-        SDL_InsertTrayEntryAt(m, -1, null, 0)
+        let entry = SDL_InsertTrayEntryAt(m, -1, null, 0)
+        this.entries.append(entry)
     }
 
     /// Removes the tray icon from the system tray and frees its resources.
@@ -101,7 +181,10 @@ fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
             this.handle = null
             this.menu_handle = null
         }
+        this.entries.clear()
         each this.cb_ids as id : tray_callbacks.remove(id)
         this.cb_ids.clear()
+        each this.toggle_cb_ids as id : tray_toggle_callbacks.remove(id)
+        this.toggle_cb_ids.clear()
     }
 }

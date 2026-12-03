@@ -34,7 +34,27 @@ extend Window {
     + fn bind(keys: String, action: String) !SyntaxError {
         let b = parse_binding(keys) !>
         b.action = action
+        this.bindings.remove_where(fn(cur: Binding) bool {
+            return cur.key == b.key && cur.modifiers.shift == b.modifiers.shift && cur.modifiers.ctrl == b.modifiers.ctrl && cur.modifiers.alt == b.modifiers.alt && cur.modifiers.cmd == b.modifiers.cmd
+        })
         this.bindings.append(b)
+    }
+
+    /// Removes any key binding matching `keys`, returning whether one was removed.
+    + fn unbind(keys: String) bool {
+        let b = parse_binding(keys) ! return false
+        let before = this.bindings.length
+        this.bindings.remove_where(fn(cur: Binding) bool {
+            return cur.key == b.key && cur.modifiers.shift == b.modifiers.shift && cur.modifiers.ctrl == b.modifiers.ctrl && cur.modifiers.alt == b.modifiers.alt && cur.modifiers.cmd == b.modifiers.cmd
+        })
+        return this.bindings.length < before
+    }
+
+    /// Removes all key bindings registered for `action`, returning how many were removed.
+    + fn unbind_action(action: String) uint {
+        let before = this.bindings.length
+        this.bindings.remove_where(fn(cur: Binding) bool { return cur.action == action })
+        return before - this.bindings.length
     }
 
     /// Runs the action's handler on the focused element or the nearest parent that has one, or on
@@ -223,23 +243,33 @@ extend Window {
             let builder = this.tooltip_builder
             let tip = isset(builder) ? builder() : div().px(8).py(4).rounded(t.radius).bg(t.elevated).border(1).border_color(t.border)
                 .shadow_md().text_xs().text_color(t.text).max_w(320).child(this.tooltip)
+            this.prepare(tip, null, 0, 0x7007)
+            let layout = Layout{ platform: this.platform, window_w: this.width, window_h: this.height }
+            let w, h = layout.measure(tip, UNKNOWN, UNKNOWN, this.width, this.height, this.width, this.height)
             let tx = this.mouse_x + 12
             let ty = this.mouse_y + 20
             let ab = this.tooltip_anchor
             if this.tooltip_placement == .top {
-                tx = ab.x
-                ty = (ab.y - 32).max(4)
+                tx = ab.x + (ab.w - w) * 0.5
+                ty = ab.y - h - 6
+                if ty < 4 && ab.bottom + 6 + h <= this.height : ty = ab.bottom + 6
             } else if this.tooltip_placement == .bottom {
-                tx = ab.x
+                tx = ab.x + (ab.w - w) * 0.5
                 ty = ab.bottom + 6
+                if ty + h > this.height - 4 && ab.y - h - 6 >= 4 : ty = ab.y - h - 6
             } else if this.tooltip_placement == .right {
                 tx = ab.right + 6
-                ty = ab.y
+                ty = ab.y + (ab.h - h) * 0.5
+                if tx + w > this.width - 4 && ab.x - w - 6 >= 4 : tx = ab.x - w - 6
             } else if this.tooltip_placement == .left {
-                tx = (ab.x - 160).max(4)
-                ty = ab.y
+                tx = ab.x - w - 6
+                ty = ab.y + (ab.h - h) * 0.5
+                if tx < 4 && ab.right + 6 + w <= this.width : tx = ab.right + 6
             }
-            this.paint_overlay(tip, tx, ty, 0x7007)
+            let px = clamp32(tx, 0, (this.width - w).max(0))
+            let py = clamp32(ty, 0, (this.height - h).max(0))
+            layout.place(tip, px, py, w, h)
+            this.paint(tip, 1, true)
         }
         if this.debug_overlay {
             this.paint_debug_overlay()

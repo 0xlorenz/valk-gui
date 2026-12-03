@@ -9,16 +9,16 @@
     "dependencies": {
         "sdl": {
             "src": "github.com/0xlorenz/valk-sdl",
-            "version": "0.1.x",
+            "version": "0.2.x",
             "libs": true,
-            "current": "0.1.0",
-            "current_hash": "ec5d29ac07e6745a627f81108a7fbc44cd1ee725"
+            "current": "0.2.0",
+            "current_hash": "7a0da476d475f2c20bbbe451f5895fd81df4d4e6"
         },
         "image": {
             "src": "github.com/0xlorenz/valk-image",
             "version": "0.4.x",
-            "current": "0.4.0",
-            "current_hash": "0ba9e12ab99b7d737028ad0e9c2cfc7c0e6af2b1"
+            "current": "0.4.1",
+            "current_hash": "9e6a3c7b3cd5fe947cd3dfd81a8921e04afffbb3"
         }
     }
 }

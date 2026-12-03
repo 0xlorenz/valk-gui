@@ -10,17 +10,34 @@ value MAC_MOD_CTRL  (0x00040000)
 value MAC_MOD_OPT   (0x00080000)
 value MAC_MOD_CMD   (0x00100000)
 
-/// Parses a human-readable shortcut such as "Cmd+Shift+P" or "Ctrl+S" into a key equivalent
-/// character and macOS NSEventModifierFlags bitmask.
+/// Parses a human-readable shortcut such as "Cmd+Shift+P", "Ctrl+S", or "Cmd+Enter" into a
+/// macOS key equivalent string and NSEventModifierFlags bitmask.
 fn parse_menu_shortcut(shortcut: String) (String, u64) {
     if shortcut.length == 0 : return ("", 0)
-    let parts = shortcut.lower().replace("+", "-").split("-")
+    let raw = shortcut.trim().lower()
+    if raw.length == 0 : return ("", 0)
+    // Split on '+' or '-' while preserving a trailing '+' or '-' as the key token (e.g. "Cmd++" or "Cmd+-")
+    let parts = Array[String]{}
+    let start: uint = 0
+    let i: uint = 0
+    while i < raw.length {
+        let ch = raw[i]
+        if (ch == '+' || ch == '-') && i > start && i + 1 < raw.length {
+            let tok = raw.range(start, i - start).trim()
+            if tok.length > 0 : parts.append(tok)
+            start = i + 1
+        }
+        i++
+    }
+    if start < raw.length {
+        let tok = raw.range(start, raw.length - start).trim()
+        if tok.length > 0 : parts.append(tok)
+    }
+    if parts.length == 0 : return ("", 0)
     let mask: u64 = 0
     let key = ""
-    each parts as p, i {
-        let part = p.trim()
-        if part.length == 0 : continue
-        if i + 1 < parts.length {
+    each parts as part, idx {
+        if idx + 1 < parts.length {
             if part == "cmd" || part == "command" || part == "super" || part == "secondary" : mask = mask | MAC_MOD_CMD
             else if part == "ctrl" || part == "control" : mask = mask | MAC_MOD_CTRL
             else if part == "shift" : mask = mask | MAC_MOD_SHIFT
@@ -30,7 +47,40 @@ fn parse_menu_shortcut(shortcut: String) (String, u64) {
         }
     }
     if key.length == 1 : return (key, mask)
+    let mapped = menu_special_key(key)
+    if mapped.length > 0 : return (mapped, mask)
     return ("", 0)
+}
+
+fn menu_special_key(key: String) String {
+    if key == "enter" || key == "return" : return "\r"
+    if key == "tab" : return "\t"
+    if key == "esc" || key == "escape" : return "\x1b"
+    if key == "space" : return " "
+    if key == "backspace" : return "\x08"
+    if key == "delete" || key == "del" : return "\x7f"
+    // macOS AppKit NSEvent function-key Unicode codepoints (UTF-8 encoded U+F700..U+F72D)
+    if key == "up" || key == "arrowup" : return "\xef\x9c\x80"
+    if key == "down" || key == "arrowdown" : return "\xef\x9c\x81"
+    if key == "left" || key == "arrowleft" : return "\xef\x9c\x82"
+    if key == "right" || key == "arrowright" : return "\xef\x9c\x83"
+    if key == "f1" : return "\xef\x9c\x84"
+    if key == "f2" : return "\xef\x9c\x85"
+    if key == "f3" : return "\xef\x9c\x86"
+    if key == "f4" : return "\xef\x9c\x87"
+    if key == "f5" : return "\xef\x9c\x88"
+    if key == "f6" : return "\xef\x9c\x89"
+    if key == "f7" : return "\xef\x9c\x8a"
+    if key == "f8" : return "\xef\x9c\x8b"
+    if key == "f9" : return "\xef\x9c\x8c"
+    if key == "f10" : return "\xef\x9c\x8d"
+    if key == "f11" : return "\xef\x9c\x8e"
+    if key == "f12" : return "\xef\x9c\x8f"
+    if key == "home" : return "\xef\x9c\xa9"
+    if key == "end" : return "\xef\x9c\xab"
+    if key == "pageup" || key == "pgup" : return "\xef\x9c\xac"
+    if key == "pagedown" || key == "pgdn" : return "\xef\x9c\xad"
+    return ""
 }
 
 #if OS == "macos"
@@ -59,6 +109,13 @@ fn msg0(obj: ?ptr, sel: ?ptr) ?ptr {
     @unsafe
     let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)(?ptr))
     return f(obj, sel)
+}
+
+fn msg0_void(obj: ?ptr, sel: ?ptr) {
+    if !isset(obj) : return
+    @unsafe
+    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)())
+    f(obj, sel)
 }
 
 fn msg1_ptr(obj: ?ptr, sel: ?ptr, a: ?ptr) ?ptr {
@@ -155,6 +212,8 @@ fn ensure_mac_target() ?ptr {
     let sel_add = mac_sel("addItem:")
     let sel_sub = mac_sel("setSubmenu:")
     let sel_alloc = mac_sel("alloc")
+    let sel_retain = mac_sel("retain")
+    let sel_release = mac_sel("release")
     let sel_init_title = mac_sel("initWithTitle:")
     let sel_init_item = mac_sel("initWithTitle:action:keyEquivalent:")
     let sel_sep = mac_sel("separatorItem")
@@ -173,8 +232,10 @@ fn ensure_mac_target() ?ptr {
         if count > 0 {
             let app_item = msg1_ptr(cur_main, mac_sel("itemAtIndex:"), null)
             if isset(app_item) {
+                msg0(app_item, sel_retain)
                 msg1_void_ptr(cur_main, mac_sel("removeItemAtIndex:"), null)
                 msg1_void_ptr(main_menu, sel_add, app_item)
+                msg0_void(app_item, sel_release)
             }
         }
     }
@@ -201,12 +262,16 @@ fn ensure_mac_target() ?ptr {
                 msg1_void_ptr(mi, sel_target, target)
             }
             msg1_void_ptr(sub, sel_add, mi)
+            msg0_void(mi, sel_release)
         }
         msg1_void_ptr(top_item, sel_sub, sub)
+        msg0_void(sub, sel_release)
         msg1_void_ptr(main_menu, sel_add, top_item)
+        msg0_void(top_item, sel_release)
     }
 
     msg1_void_ptr(ns_app, mac_sel("setMainMenu:"), main_menu)
+    msg0_void(main_menu, sel_release)
     return true
     #else
     let _ = menus.length

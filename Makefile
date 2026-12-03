@@ -45,5 +45,6 @@ deps:
 
 docs:
 	$(vc) doc . -o docs/api.md --markdown --no-private
+	$(vc) doc . -o docs/api-full.md --markdown --no-private --full
 
 .PHONY: test test-window test-win lint example examples deps docs $(EXAMPLES)

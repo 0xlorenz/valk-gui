@@ -19,10 +19,12 @@ class ClipboardPayload {
     plain: String ("")
 }
 
-global active_clipboard_payload: ?ClipboardPayload (null)
+global clipboard_payloads: HashMap[uint, ClipboardPayload] (.{})
+global next_clipboard_payload_id: uint (1)
 
 fn sdl_clipboard_data_cb(userdata: ?ptr, mime_type: ?cstring, size: *[uint]) ?ptr {
-    let p = active_clipboard_payload ?! return null
+    let id = userdata.@cast(uint)
+    let p = clipboard_payloads.get(id) ! return null
     let m = isset(mime_type) ? mime_type.to_string() : ""
     let data = ""
     if m == "image/png" : data = p.png
@@ -36,18 +38,62 @@ fn sdl_clipboard_data_cb(userdata: ?ptr, mime_type: ?cstring, size: *[uint]) ?pt
 }
 
 fn sdl_clipboard_cleanup_cb(userdata: ?ptr) {
-    active_clipboard_payload = null
+    let id = userdata.@cast(uint)
+    clipboard_payloads.remove(id)
+}
+
+fn decode_hex_nibble(b: u8) int {
+    if b >= '0' && b <= '9' : return (b - '0').to(int)
+    if b >= 'a' && b <= 'f' : return (b - 'a' + 10).to(int)
+    if b >= 'A' && b <= 'F' : return (b - 'A' + 10).to(int)
+    return -1
+}
+
+/// Decodes a `file://` URI (percent-decoding `%XX` UTF-8 sequences and stripping optional `localhost`).
+fn decode_file_uri(uri: String) String {
+    if !uri.starts_with("file://") : return ""
+    let rest = uri.range(7, uri.length - 7)
+    if rest.starts_with("localhost/") : rest = rest.range(9, rest.length - 9)
+    let out = ByteBuffer.new(rest.length)
+    let i: uint = 0
+    while i < rest.length {
+        if rest[i] == '%' && i + 2 < rest.length {
+            let hi = decode_hex_nibble(rest[i + 1])
+            let lo = decode_hex_nibble(rest[i + 2])
+            if hi >= 0 && lo >= 0 {
+                out.write_byte(((hi << 4) | lo).to(u8))
+                i += 3
+                continue
+            }
+        }
+        out.write_byte(rest[i])
+        i++
+    }
+    let decoded = out.to_string()
+    #if OS == "win"
+    if decoded.length >= 3 && decoded[0] == '/' && decoded[2] == ':' {
+        return decoded.range(1, decoded.length - 1)
+    }
+    #end
+    return decoded
 }
 
 value SDL_EVENT_SYSTEM_THEME_CHANGED (0x105)
 
 global active_hit_test_win: ?Window (null)
+global hit_test_windows: HashMap[uint, Window] (.{})
 
 fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
-    let win = active_hit_test_win ?! return 0
+    let win: ?Window = null
+    if isset(sdl_w) {
+        let key = sdl_w.@cast(uint)
+        win = hit_test_windows.get(key) !? null
+    }
+    if !isset(win) : win = active_hit_test_win
+    let w = win ?! return 0
     @unsafe
     let pt = area[0]
-    return match win.hit_test_region(pt.x.to(f32), pt.y.to(f32)) : i32 {
+    return match w.hit_test_region(pt.x.to(f32), pt.y.to(f32)) : i32 {
         .normal => 0
         .draggable => 1
         .resize_top_left => 2
@@ -63,6 +109,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
 
 /// Opens a window, shows `root` in it and handles input until the window closes.
 + fn run(root: Render, options: WindowOptions (WindowOptions{})) !InitError {
+    if options.app_id.length > 0 : sdl.set_hint("SDL_APP_ID", options.app_id)
     sdl.init(sdl.INIT_VIDEO) ! throw .init
     defer { sdl.quit() }
 
@@ -167,16 +214,25 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     win.on_close_request = options.on_close_request
     win.on_window_focus = options.on_window_focus
     win.on_system_theme_change = options.on_system_theme_change
+    win.allow_inspector = options.allow_inspector
+    win.on_invalidate_image = fn(path: String) {
+        platform.invalidate_image(path)
+        if isset(gpu) : gpu.invalidate_image(path)
+    }
     if isset(env_debug()) : win.debug_overlay = true
-    if isset(env_inspector()) : win.inspector_open = true
+    if win.allow_inspector && isset(env_inspector()) : win.inspector_open = true
     each options.fonts as f : win.fonts.append(f)
     fonts.window = win
     let raw_win = SDL_GetWindowFromID(sdl_win.id())
     active_sdl_window_ptr = raw_win
     if !options.decorated {
         active_hit_test_win = win
+        if isset(raw_win) : hit_test_windows.set(raw_win.@cast(uint), win)
         @unsafe
         SDL_SetWindowHitTest(raw_win, sdl_window_hit_test_cb, null)
+    }
+    defer {
+        if isset(raw_win) : hit_test_windows.remove(raw_win.@cast(uint))
     }
 
     let shot: ?String = options.screenshot.length > 0 ? options.screenshot : env_screenshot()
@@ -262,12 +318,14 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
             win.ime_area_changed = false
         }
 
-        if !changed && !win.frame_requested && !win.dirty && !isset(active_file_dialog) {
+        if !changed && !win.frame_requested && !win.dirty {
             // Sleep until input or next timer/task tick
             let ev: ?sdl.Event = null
             if win.busy() {
-                let wait_ms = ((win.next_due() - win.time) * 1000.0).to(i32).max(1).min(16)
+                let wait_ms = compute_wait_ms(win.next_due(), win.time)
                 ev = sdl.wait_event_timeout(wait_ms)
+            } else if isset(active_file_dialog) {
+                ev = sdl.wait_event_timeout(50)
             } else {
                 ev = sdl.wait_event()
             }
@@ -521,8 +579,8 @@ fn apply_window_icon(sdl_win: sdl.Window, options: WindowOptions) {
     }
     let img = decoded ?! return
     let rgba = img.to_rgba()
-    if rgba.width > 128 || rgba.height > 128 {
-        rgba = rgba.resize(128, 128) !? rgba
+    if rgba.width > 256 || rgba.height > 256 {
+        rgba = rgba.resize(256, 256) !? rgba
     }
     sdl_win.set_icon_rgba(rgba.width.to(i32), rgba.height.to(i32), rgba.pixels)
 }
@@ -561,6 +619,7 @@ fn env_gpu() ?String {
 class CachedImage {
     img: ?image.Image
     used: uint (0)
+    bytes: uint (0)
 }
 
 class SdlPlatform is Platform {
@@ -568,6 +627,8 @@ class SdlPlatform is Platform {
     images: Map[CachedImage] (.{})
     use_tick: uint (0)
     max_images: uint (128)
+    image_bytes_total: uint (0)
+    max_image_bytes: uint (64 * 1024 * 1024)
     html_clip: String ("")
 
     fn text_width(text: String, font: ResolvedFont) f32 { return this.fonts.width(text, font) }
@@ -605,11 +666,11 @@ class SdlPlatform is Platform {
         let size: uint = 0
         @unsafe
         let data = SDL_GetClipboardData("text/html".data_cstring, &size)
-        if isset(data) && size > 0 {
-            let s = ptr_to_string(data, size)
+        if isset(data) {
+            let s = size > 0 ? ptr_to_string(data, size) : ""
             @unsafe
             SDL_free(data)
-            return s
+            if s.length > 0 : return s
         }
         return this.html_clip
     }
@@ -617,7 +678,9 @@ class SdlPlatform is Platform {
     fn set_clipboard_html(html: String, fallback_text: String) {
         this.html_clip = html
         let plain = fallback_text.length > 0 ? fallback_text : html
-        active_clipboard_payload = ClipboardPayload{ html: html, plain: plain }
+        let id = next_clipboard_payload_id
+        next_clipboard_payload_id++
+        clipboard_payloads.set(id, ClipboardPayload{ html: html, plain: plain })
         let mimes = [?cstring x 3]{ null, null, null }
         @unsafe
         mimes[0] = "text/html".data_cstring
@@ -626,7 +689,8 @@ class SdlPlatform is Platform {
         @unsafe
         mimes[2] = "text/plain".data_cstring
         @unsafe
-        if !SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, null, (&mimes).@cast(*[?cstring]), 3) {
+        if !SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 3) {
+            clipboard_payloads.remove(id)
             sdl.set_clipboard_text(plain)
         }
     }
@@ -636,13 +700,16 @@ class SdlPlatform is Platform {
         let size: uint = 0
         @unsafe
         let data = SDL_GetClipboardData("text/uri-list".data_cstring, &size)
-        if isset(data) && size > 0 {
-            let raw = ptr_to_string(data, size)
+        if isset(data) {
+            let raw = size > 0 ? ptr_to_string(data, size) : ""
             @unsafe
             SDL_free(data)
             each raw.split("\n") as line {
                 let t = line.trim()
-                if t.starts_with("file://") : out.append(t.range(7, t.length - 7))
+                if t.starts_with("file://") {
+                    let p = decode_file_uri(t)
+                    if p.length > 0 : out.append(p)
+                }
             }
         }
         return out
@@ -661,12 +728,14 @@ class SdlPlatform is Platform {
             let size: uint = 0
             @unsafe
             let data = SDL_GetClipboardData(mime.data_cstring, &size)
-            if isset(data) && size > 0 {
-                let raw = ptr_to_string(data, size)
+            if isset(data) {
+                let raw = size > 0 ? ptr_to_string(data, size) : ""
                 @unsafe
                 SDL_free(data)
-                let decoded = image.decode(raw) !? null
-                if isset(decoded) : return decoded.to_rgba()
+                if raw.length > 0 {
+                    let decoded = image.decode(raw) !? null
+                    if isset(decoded) : return decoded.to_rgba()
+                }
             }
         }
         return null
@@ -676,37 +745,65 @@ class SdlPlatform is Platform {
         if img.width == 0 || img.height == 0 : return false
         let png = img.encode_png()
         let bmp = img.encode_bmp()
-        active_clipboard_payload = ClipboardPayload{ png: png, bmp: bmp }
+        let id = next_clipboard_payload_id
+        next_clipboard_payload_id++
+        clipboard_payloads.set(id, ClipboardPayload{ png: png, bmp: bmp })
         let mimes = [?cstring x 2]{ null, null }
         @unsafe
         mimes[0] = "image/png".data_cstring
         @unsafe
         mimes[1] = "image/bmp".data_cstring
         @unsafe
-        return SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, null, (&mimes).@cast(*[?cstring]), 2)
+        let ok = SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 2)
+        if !ok : clipboard_payloads.remove(id)
+        return ok
     }
 
-    fn evict_lru() {
-        if this.images.length < this.max_images : return
-        let oldest_key = ""
-        let oldest_tick: uint = this.use_tick + 1
-        each this.images as entry, k {
-            if entry.used < oldest_tick {
-                oldest_tick = entry.used
-                oldest_key = k
+    fn evict_lru(incoming_bytes: uint) {
+        while this.images.length >= this.max_images || (this.image_bytes_total + incoming_bytes > this.max_image_bytes && this.images.length > 0) {
+            let oldest_key = ""
+            let oldest_tick: uint = this.use_tick + 1
+            let oldest_bytes: uint = 0
+            each this.images as entry, k {
+                if entry.used < oldest_tick {
+                    oldest_tick = entry.used
+                    oldest_key = k
+                    oldest_bytes = entry.bytes
+                }
+            }
+            if oldest_key.length == 0 : break
+            this.images.remove(oldest_key)
+            if this.image_bytes_total >= oldest_bytes : this.image_bytes_total -= oldest_bytes
+            else : this.image_bytes_total = 0
+        }
+    }
+
+    fn invalidate_image(path: String) {
+        if path.length == 0 {
+            this.images.clear()
+            this.image_bytes_total = 0
+        } else {
+            let entry = this.images.get(path) !? null
+            if isset(entry) {
+                if this.image_bytes_total >= entry.bytes : this.image_bytes_total -= entry.bytes
+                else : this.image_bytes_total = 0
+                this.images.remove(path)
             }
         }
-        if oldest_key.length > 0 : this.images.remove(oldest_key)
     }
 
     fn load_image(path: String) ?image.Image {
         if path.length == 0 : return null
         this.use_tick++
         let cached = this.images.get(path) ! {
-            this.evict_lru()
             let decoded = image.read(path) !? null
             let rgba: ?image.Image = isset(decoded) ? decoded.to_rgba() : null
-            this.images.set(path, CachedImage{ img: rgba, used: this.use_tick })
+            let sz: uint = isset(rgba) ? rgba.pixels.length : 0
+            if sz <= this.max_image_bytes {
+                this.evict_lru(sz)
+                this.images.set(path, CachedImage{ img: rgba, used: this.use_tick, bytes: sz })
+                this.image_bytes_total += sz
+            }
             return rgba
         }
         cached.used = this.use_tick
@@ -718,10 +815,14 @@ class SdlPlatform is Platform {
         this.use_tick++
         let key = "bytes:%{bytes.hash()}:%{bytes.length}"
         let cached = this.images.get(key) ! {
-            this.evict_lru()
             let decoded = image.decode(bytes) !? null
             let rgba: ?image.Image = isset(decoded) ? decoded.to_rgba() : null
-            this.images.set(key, CachedImage{ img: rgba, used: this.use_tick })
+            let sz: uint = isset(rgba) ? rgba.pixels.length : 0
+            if sz <= this.max_image_bytes {
+                this.evict_lru(sz)
+                this.images.set(key, CachedImage{ img: rgba, used: this.use_tick, bytes: sz })
+                this.image_bytes_total += sz
+            }
             return rgba
         }
         cached.used = this.use_tick
@@ -730,6 +831,7 @@ class SdlPlatform is Platform {
 
     fn unload() {
         this.images.clear()
+        this.image_bytes_total = 0
     }
 }
 

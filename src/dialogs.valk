@@ -2,6 +2,7 @@ use image
 use sdl
 use valk.core
 use valk.fs
+use valk.sync
 
 extern fn SDL_OpenURL(url: cstring) bool;
 extern fn SDL_GetSystemTheme() i32;
@@ -38,36 +39,57 @@ extern fn SDL_ShowOpenFolderDialog(callback: fnptr(?ptr, ?*[?cstring], i32)(), u
 // Active SDL3 native file dialog pending completion
 class PendingFileDialog {
     done: fn(Array[String])()
-    finished: bool (false)
-    paths: Array[String] (.{})
 }
 
 global active_file_dialog: ?PendingFileDialog (null)
+global file_dialog_channel: ?sync.Channel[String] (null)
 global active_sdl_window_ptr: ?ptr (null)
 
+fn ensure_file_dialog_channel() ?sync.Channel[String] {
+    let ch = file_dialog_channel
+    if isset(ch) : return ch
+    let created = sync.Channel[String].new(4) ! return null
+    file_dialog_channel = created
+    return created
+}
+
 fn sdl_file_dialog_cb(userdata: ?ptr, filelist: ?*[?cstring], filter: i32) {
-    let dlg = active_file_dialog
-    if !isset(dlg) : return
-    let out = Array[String]{}
+    let ch = file_dialog_channel ?! return
+    let buf = ByteBuffer.new(64)
     if isset(filelist) {
         @unsafe
         let i: uint = 0
         while true {
             let p = filelist[i]
             if !isset(p) : break
-            out.append(p.to_string())
+            if i > 0 : buf.write_byte(0)
+            buf.write(p.to_string())
             i++
         }
     }
-    dlg.paths = out
-    dlg.finished = true
+    ch.send(buf.to_string()) _
+    // Wake the main event loop out of SDL_WaitEvent / SDL_WaitEventTimeout
+    sdl.push_event(sdl.Event.user(sdl.EVENT_USER))
 }
 
 fn poll_native_file_dialog() bool {
     let dlg = active_file_dialog ?! return false
-    if !dlg.finished : return false
+    let ch = file_dialog_channel ?! return false
+    let raw = ch.try_recv() ! return false
     active_file_dialog = null
-    dlg.done(dlg.paths)
+    let paths = Array[String]{}
+    if raw.length > 0 {
+        let start: uint = 0
+        let i: uint = 0
+        while i <= raw.length {
+            if i == raw.length || raw[i] == 0 {
+                if i > start : paths.append(raw.range(start, i - start))
+                start = i + 1
+            }
+            i++
+        }
+    }
+    dlg.done(paths)
     return true
 }
 
@@ -133,6 +155,51 @@ fn poll_native_file_dialog() bool {
     #end
 }
 
+fn escape_applescript(s: String) String {
+    let out = ByteBuffer.new(s.length)
+    let i: uint = 0
+    while i < s.length {
+        let b = s[i]
+        if b == '\\' : out.write("\\\\")
+        else if b == '"' : out.write("\\\"")
+        else if b == '\n' : out.write("\\n")
+        else if b == '\r' : out.write("\\r")
+        else if b == '\t' : out.write("\\t")
+        else if b >= 0x20 : out.write_byte(b)
+        i++
+    }
+    return out.to_string()
+}
+
+fn escape_gvariant_single_quoted(s: String) String {
+    let out = ByteBuffer.new(s.length)
+    let i: uint = 0
+    while i < s.length {
+        let b = s[i]
+        if b == '\\' : out.write("\\\\")
+        else if b == '\'' : out.write("\\'")
+        else if b == '\n' : out.write("\\n")
+        else if b == '\r' : out.write("\\r")
+        else if b == '\t' : out.write("\\t")
+        else if b >= 0x20 : out.write_byte(b)
+        i++
+    }
+    return out.to_string()
+}
+
+fn escape_powershell_single_quoted(s: String) String {
+    let out = ByteBuffer.new(s.length)
+    let i: uint = 0
+    while i < s.length {
+        let b = s[i]
+        if b == '\'' : out.write("''")
+        else if b == '\n' || b == '\r' || b == '\t' : out.write_byte(' ')
+        else if b >= 0x20 : out.write_byte(b)
+        i++
+    }
+    return out.to_string()
+}
+
 /// Reveals `path` (file or folder) in the operating system's file manager.
 + fn reveal_in_file_manager(path: String) bool {
     if path.length == 0 : return false
@@ -151,7 +218,7 @@ fn poll_native_file_dialog() bool {
         "--dest", "org.freedesktop.FileManager1",
         "--object-path", "/org/freedesktop/FileManager1",
         "--method", "org.freedesktop.FileManager1.ShowItems",
-        "['" + uri.replace("'", "\\'") + "']", ""
+        "['" + escape_gvariant_single_quoted(uri) + "']", ""
     }, stdout: .discard, stderr: .discard) !? null
     if isset(dbus) {
         dbus.detach() _
@@ -168,15 +235,15 @@ fn poll_native_file_dialog() bool {
 + fn notify(title: String, body: String, icon: String ("")) bool {
     if title.length == 0 && body.length == 0 : return false
     #if OS == "macos"
-    let safe_body = body.replace("\"", "\\\"")
-    let safe_title = title.replace("\"", "\\\"")
+    let safe_body = escape_applescript(body)
+    let safe_title = escape_applescript(title)
     let script = "display notification \"" + safe_body + "\" with title \"" + safe_title + "\""
     let p = core.Process.start("osascript", .{ "-e", script }, stdout: .discard, stderr: .discard) ! return false
     p.detach() _
     return true
     #elif OS == "win"
-    let safe_title = title.replace("'", "''")
-    let safe_body = body.replace("'", "''")
+    let safe_title = escape_powershell_single_quoted(title)
+    let safe_body = escape_powershell_single_quoted(body)
     let script = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1); $nodes = $t.GetElementsByTagName('text'); $nodes.Item(0).AppendChild($t.CreateTextNode('" + safe_title + "')) > $null; $nodes.Item(1).AppendChild($t.CreateTextNode('" + safe_body + "')) > $null; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('valk-gui').Show([Windows.UI.Notifications.ToastNotification]::new($t))"
     let p = core.Process.start("powershell", .{ "-NoProfile", "-Command", script }, stdout: .discard, stderr: .discard) ! return false
     p.detach() _
@@ -184,6 +251,7 @@ fn poll_native_file_dialog() bool {
     #else
     let args = Array[String]{}
     if icon.length > 0 : args.append_many(.{ "-i", icon })
+    args.append("--")
     args.append(title)
     if body.length > 0 : args.append(body)
     let p = core.Process.start("notify-send", args, stdout: .discard, stderr: .discard) ! return false
@@ -197,28 +265,34 @@ fn poll_native_file_dialog() bool {
 + fn choose_files(win: Window, done: fn(Array[String])(), kind: FileDialog (.open), options: FileDialogOptions (FileDialogOptions{})) {
     let win_ptr = active_sdl_window_ptr
     if isset(win_ptr) && !isset(active_file_dialog) {
-        active_file_dialog = PendingFileDialog{ done: done }
-        let sdl_filters = Array[SdlDialogFileFilter]{}
-        each options.filters as f {
+        let ch = ensure_file_dialog_channel()
+        if isset(ch) {
+            while true {
+                ch.try_recv() ! break
+            }
+            active_file_dialog = PendingFileDialog{ done: done }
+            let sdl_filters = Array[SdlDialogFileFilter]{}
+            each options.filters as f {
+                @unsafe
+                sdl_filters.append(.{ name: f.name.data_cstring, pattern: f.pattern.data_cstring })
+            }
+            let loc: ?cstring = null
             @unsafe
-            sdl_filters.append(.{ name: f.name.data_cstring, pattern: f.pattern.data_cstring })
+            if options.default_location.length > 0 : loc = options.default_location.data_cstring
+            let nfilters = sdl_filters.length.to(i32)
+            let fptr: ?*[SdlDialogFileFilter] = null
+            @unsafe
+            if nfilters > 0 : fptr = sdl_filters.data.@cast(*[SdlDialogFileFilter])
+            if kind == .open {
+                SDL_ShowOpenFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc, options.allow_many)
+            } else if kind == .save {
+                SDL_ShowSaveFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc)
+            } else {
+                SDL_ShowOpenFolderDialog(sdl_file_dialog_cb, null, win_ptr, loc, options.allow_many)
+            }
+            win.request_frame()
+            return
         }
-        let loc: ?cstring = null
-        @unsafe
-        if options.default_location.length > 0 : loc = options.default_location.data_cstring
-        let nfilters = sdl_filters.length.to(i32)
-        let fptr: ?*[SdlDialogFileFilter] = null
-        @unsafe
-        if nfilters > 0 : fptr = sdl_filters.data.@cast(*[SdlDialogFileFilter])
-        if kind == .open {
-            SDL_ShowOpenFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc, options.allow_many)
-        } else if kind == .save {
-            SDL_ShowSaveFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc)
-        } else {
-            SDL_ShowOpenFolderDialog(sdl_file_dialog_cb, null, win_ptr, loc, options.allow_many)
-        }
-        win.request_frame()
-        return
     }
     let mode = kind.to(int)
     let heading: atomic String = options.title
@@ -265,7 +339,7 @@ fn parent_dir(path: String) String {
 fn run_file_dialog(mode: int, title: String) String {
     #if OS == "macos"
     let action = mode == 1 ? "choose file name" : (mode == 2 ? "choose folder" : "choose file")
-    let prompt = title.length > 0 ? " with prompt \"" + title.replace("\"", "'") + "\"" : ""
+    let prompt = title.length > 0 ? " with prompt \"" + escape_applescript(title) + "\"" : ""
     let out = core.Process.output("osascript", .{ "-e", "POSIX path of (" + action + prompt + ")" }) ! return ""
     return out.code == 0 ? out.stdout.trim() : ""
     #elif OS == "win"

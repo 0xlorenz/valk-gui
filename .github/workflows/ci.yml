@@ -9,8 +9,7 @@ on:
     branches: [ main ]
 
 env:
-  VALK_VERSION: "0.8.7"
-  RAYLIB_VERSION: "6.0"
+  VALK_VERSION: "0.10.4"
 
 jobs:
   test:
@@ -29,26 +28,23 @@ jobs:
           echo "$HOME/vman/bin" >> "$GITHUB_PATH"
           echo "$HOME/.vman/bin" >> "$GITHUB_PATH"
 
-      - name: Install valk and the dependencies
+      - name: Install valk and bundled dependencies
         run: |
           vman use "$VALK_VERSION"
           vman install
+          (cd tests/window && vman install)
 
-      # raylib's own build of the library; Xvfb and Mesa give the window test a display
-      - name: Install raylib
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-6 xvfb libgl1-mesa-dri
-          make raylib
+      - name: Lint
+        run: make lint
 
-      - name: Run the tests
+      - name: Run headless tests
         run: make test
 
-      - name: Build the examples
-        run: make examples
+      - name: Run window pixel tests
+        run: SDL_VIDEODRIVER=dummy make test-window
 
-      - name: Run the window test
-        run: xvfb-run -a -s "-screen 0 1280x720x24" make test-window
+      - name: Build all examples
+        run: make examples
 
       - name: Check that the api docs match the source
         run: |

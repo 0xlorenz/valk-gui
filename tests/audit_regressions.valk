@@ -1,0 +1,469 @@
+use gui
+
+// ---- Safety & bounds regressions ----
+
+test "Audit: word_start safe at end of whitespace/punctuation line" {
+    let ti = gui.TextInput.new()
+    ti.set_text("hello   ")
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(ti.render(win).id("ti").w(200))
+    }), 300, 100)
+    let b = bounds(win, "ti")
+    // Double-click far past the end of trailing whitespace (used to read text[text.length] OOB)
+    win.double_click(b.right - 5, b.center.y)
+    assert(ti.cursor <= ti.text.length && ti.anchor <= ti.text.length)
+
+    let ta = gui.TextArea.new("foo   ...\n")
+    let win2 = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(ta.render(win).id("ta").h(120))
+    }), 300, 200)
+    let tb = bounds(win2, "ta")
+    win2.double_click(tb.right - 10, tb.y + 10)
+    assert(ta.col <= ta.lines[0].length)
+}
+
+test "Audit: empty Select keyboard navigation does not underflow" {
+    let sel = gui.Select.new(.{})
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(sel.render(win).id("sel"))
+    }), 300, 200)
+    win.click_on("sel")
+    win.press(.down)
+    win.press(.up)
+    win.press(.enter)
+    win.press(.space)
+    win.press(.down)
+    assert(sel.value == "")
+}
+
+test "Audit: uniform_list and uniform_grid clamp invalid row_height/cols" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().flex_col()
+            .child(gui.uniform_list(win, "ul", 10, 0, fn(i) { return gui.div().child("r%{i}") }).h(40))
+            .child(gui.uniform_grid(win, "ug", 10, 0, -5, fn(i) { return gui.div().child("c%{i}") }, -2).h(40))
+    }), 300, 200)
+    assert(win.scene.has_text("r0"))
+    assert(win.scene.has_text("c0"))
+}
+
+test "Audit: DatePicker clamps month-end days on construction and month navigation" {
+    let d1 = gui.DatePicker.new(2026, 2, 31)
+    assert(d1.formatted() == "2026-02-28")
+    let d_leap = gui.DatePicker.new(2024, 2, 31)
+    assert(d_leap.formatted() == "2024-02-29")
+
+    let d2 = gui.DatePicker.new(2026, 1, 31)
+    d2.next_month()
+    assert(d2.formatted() == "2026-02-28")
+
+    let d3 = gui.DatePicker.new(2026, 3, 31)
+    d3.prev_month()
+    assert(d3.formatted() == "2026-02-28")
+}
+
+test "Audit: a11y JSON escapes control characters and supports buffer-reusing into API" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().child(
+            gui.div().id("ctrl").role(.button).aria_label("A\x01B\x08C\x0cD\n\"\\").w(40).h(20)
+        )
+    }), 200, 100)
+    let nodes = win.accessibility_tree()
+    let json = gui.accessibility_nodes_to_json(nodes)
+    assert(json.contains("\\u0001"))
+    assert(json.contains("\\b"))
+    assert(json.contains("\\f"))
+    assert(json.contains("\\n"))
+    assert(json.contains("\\\"\\\\"))
+
+    let buf = ByteBuffer.new(64)
+    gui.accessibility_nodes_to_json_into(nodes, buf)
+    assert(buf.to_string() == json)
+}
+
+test "Audit: Markdown table separator, UTF-8 code block, and URL safety" {
+    let md = "Header line | A\nProse with dash - and pipe | should not be a table\n\n```valk\nlet msg = \"你好世界\" // café — λ\n```"
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(10).child(gui.markdown(win, md))
+    }), 500, 400)
+    // Must not have been parsed as a Markdown table (no table rows; prose words rendered intact)
+    assert(win.find_by_role(.table).length == 0)
+    let all_text = win.scene.texts().join("")
+    assert(all_text.contains("Prose with dash - and pipe | should not be a table"))
+    // Multi-byte UTF-8 characters inside code blocks must remain intact, not split into single bytes
+    let found_utf8 = false
+    each win.scene.texts() as t {
+        if t.contains("café") && t.contains("λ") : found_utf8 = true
+    }
+    assert(found_utf8)
+}
+
+// ---- Rendering, zero-copy APIs & SVG regressions ----
+
+test "Audit: render_scene_image renders text and render_scene_into validates & reuses buffer" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(10).text_color(gui.white()).text_2xl().child("HELLO")
+    }), 200, 80, gui.Theme.dark())
+    let img = gui.render_scene_image(win) ?! { assert(false); return }
+    assert(img.width == 200 && img.height == 80)
+    // Verify text pixels were actually rasterized (brighter than dark background)
+    let bg = win.theme.background
+    let lit: uint = 0
+    let i: uint = 0
+    while i + 3 < img.pixels.length {
+        if img.pixels[i] != bg.r || img.pixels[i + 1] != bg.g || img.pixels[i + 2] != bg.b : lit++
+        i += 4
+    }
+    assert(lit > 50)
+
+    // render_scene_into error handling
+    let tiny = [u8]{ 0 x 16 }
+    let err_small = false
+    gui.render_scene_into(win, tiny, 200, 80) ! { err_small = true }
+    assert(err_small)
+
+    let err_dim = false
+    gui.render_scene_into(win, tiny, 0, 80) ! { err_dim = true }
+    assert(err_dim)
+
+    // Valid render_scene_into matches render_scene_image byte-for-byte
+    let out = [u8]{ 0 x (200 * 80 * 4) }
+    gui.render_scene_into(win, out, 200, 80) ! { assert(false); return }
+    let matches = true
+    let k: uint = 0
+    while k < out.length {
+        if out[k] != img.pixels[k] { matches = false; break }
+        k++
+    }
+    assert(matches)
+}
+
+test "Audit: large hero glyph > 512px rasterizes without being dropped" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().text_color(gui.white()).text_size(600).child("A")
+    }), 700, 700, gui.Theme.dark())
+    let img = gui.render_scene_image(win) ?! { assert(false); return }
+    let bg = win.theme.background
+    let lit: uint = 0
+    let i: uint = 0
+    while i + 3 < img.pixels.length {
+        if img.pixels[i] != bg.r || img.pixels[i + 1] != bg.g || img.pixels[i + 2] != bg.b : lit++
+        i += 4
+    }
+    assert(lit > 500)
+}
+
+test "Audit: SVG Bezier endpoints stay inside bounds, skips defs/comments, supports arcs & svg_bytes_view" {
+    let src = "<!-- header comment --><svg viewBox=\"0 0 100 100\"><defs><rect x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#ff0000\"/></defs><g transform=\"translate(10 10)\" stroke=\"#00ff00\" fill=\"none\" stroke-width=\"2\"><path d=\"M 0 0 Q 40 0 40 40 C 40 60 20 80 0 80 A 20 20 0 0 1 20 60\"/></g><polygon points=\"1e1,1e1 9e1,1e1 5e1,3e1 9e1,9e1 1e1,9e1\" fill=\"#3b82f6\"/></svg>"
+    let raw = [u8]{ 0 x src.length }
+    let idx: uint = 0
+    while idx < src.length { raw[idx] = src[idx]; idx++ }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().child(gui.svg_bytes_view(raw, 100))
+    }), 120, 120)
+
+    let lines: uint = 0
+    let tris: uint = 0
+    let max_x: f32 = 0
+    let max_y: f32 = 0
+    let has_red_defs = false
+    each win.scene.items as p {
+        if p.kind == .quad && p.color.r == 255 && p.color.g == 0 && p.color.b == 0 : has_red_defs = true
+        if p.kind == .line {
+            lines++
+            max_x = max_x.max(p.points[0].x).max(p.points[1].x)
+            max_y = max_y.max(p.points[0].y).max(p.points[1].y)
+        }
+        if p.kind == .triangle : tris++
+    }
+    assert(!has_red_defs)
+    assert(lines > 10)
+    assert(tris >= 3)
+    // Bezier & arc endpoints must not overshoot past the transformed shape bounds (<= 91px)
+    assert(max_x <= 92.0 && max_y <= 92.0)
+    gui.invalidate_svg_cache()
+}
+
+test "Audit: img_bytes_view, Painter.polyline_view, Painter.image_from, invalidate_image" {
+    let seed = gui.headless(view(fn(win) {
+        return gui.div().size_full().bg(gui.rgb(0x3b82f6))
+    }), 12, 8)
+    let src_img = gui.render_scene_image(seed) ?! { assert(false); return }
+    let png = src_img.encode_png()
+    let raw = [u8]{ 0 x png.length }
+    let i: uint = 0
+    while i < png.length { raw[i] = png[i]; i++ }
+
+    let pts = [gui.Point x 3]{ .{ x: 10, y: 10 }, .{ x: 30, y: 20 }, .{ x: 50, y: 10 } }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().items_start()
+            .child(gui.img_bytes_view(raw).id("vimg"))
+            .child(gui.canvas(fn(p, b) {
+                p.polyline_view(pts, gui.white(), 2)
+                p.image_from(.{ x: 0, y: 40, w: 12, h: 8 }, src_img)
+            }).w(100).h(60))
+    }), 200, 120)
+
+    let ib = bounds(win, "vimg")
+    assert(same(ib.w, 12) && same(ib.h, 8))
+    let line_count: uint = 0
+    let img_count: uint = 0
+    each win.scene.items as p {
+        if p.kind == .line : line_count++
+        if p.kind == .image : img_count++
+    }
+    assert(line_count == 2)
+    assert(img_count == 2)
+    win.invalidate_image()
+}
+
+test "Audit: clip-culling keeps overflowing absolute child of non-clipping parent" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size(100).overflow_hidden()
+            .child(gui.div().absolute().left(-50).top(0).size(40)
+                .child(gui.div().absolute().left(60).top(10).size(20).bg(gui.rgb(0x22c55e))))
+    }), 200, 200)
+    let found_green = false
+    each win.scene.items as p {
+        if p.kind == .quad && p.color.g == 0xc5 : found_green = true
+    }
+    assert(found_green)
+}
+
+// ---- Widget polish & performance regressions ----
+
+test "Audit: TextInput read_only and max_length enforce limits on UTF-8" {
+    let ti = gui.TextInput.new()
+    ti.max_length = 4
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(ti.render(win).id("ti"))
+    }), 300, 100)
+    win.click_on("ti")
+    win.type_text("abé你世界")
+    assert(ti.text == "abé你")
+
+    ti.read_only = true
+    win.type_text("Z")
+    win.press(.backspace)
+    assert(ti.text == "abé你")
+    // Selection and copy still work in read_only mode
+    win.press(.a, .{ ctrl: true, cmd: true })
+    win.press(.c, .{ ctrl: true, cmd: true })
+    assert(win.clipboard() == "abé你")
+}
+
+test "Audit: TextArea replace_all splits newlines, middle-click pastes primary, scrollbar appears" {
+    let ta = gui.TextArea.new("a,b,c\nd,e")
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(ta.render(win).id("ta").h(80))
+    }), 300, 200)
+    ta.open_replace(",")
+    ta.replace_input.set_text("\n")
+    let n = ta.replace_all()
+    assert(n == 3)
+    assert(ta.lines.length == 5)
+    assert(ta.text == "a\nb\nc\nd\ne")
+
+    // Middle-click pastes primary selection
+    win.set_primary_selection("XYZ")
+    let b = bounds(win, "ta")
+    win.mouse_down(b.x + 15, b.y + 10, .middle)
+    win.mouse_up(b.x + 15, b.y + 10, .middle)
+    win.draw()
+    assert(ta.text.contains("XYZ"))
+
+    ta.close_find()
+    // Overflowing TextArea paints a visible vertical scrollbar thumb quad
+    let many = Array[String]{}
+    each 0 .. 40 as i : many.append("line %{i}")
+    ta.set_text(many.join("\n"))
+    win.draw()
+    let has_thumb = false
+    each win.scene.items as p {
+        if p.kind == .quad && same(p.bounds.w, 5) && p.bounds.h >= 24 : has_thumb = true
+    }
+    assert(has_thumb)
+}
+
+test "Audit: Table O(N log N) merge sort, set_rows invalidation, and synced horizontal scroll" {
+    let rows = Array[Array[String]]{}
+    let i: uint = 0
+    while i < 1000 {
+        let key = (999 - i).to(String)
+        while key.length < 4 : key = "0" + key
+        rows.append(.{ key, "val-%{i}" })
+        i++
+    }
+    let tbl = gui.Table{
+        columns: .{ gui.TableColumn.new("k", "Key", 180), gui.TableColumn.new("v", "Val", 180) },
+        rows: rows
+    }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().w(200).h(160).child(tbl.render(win).size_full())
+    }), 240, 200)
+    tbl.sort_by(0)
+    win.draw()
+    assert(win.scene.has_text("0000"))
+
+    // Replace rows with same length using set_rows() -> must re-sort
+    let rows2 = Array[Array[String]]{}
+    i = 0
+    while i < 1000 {
+        rows2.append(.{ i == 999 ? "0000-new" : "9999", "x" })
+        i++
+    }
+    tbl.set_rows(rows2)
+    win.draw()
+    assert(win.scene.has_text("0000-new"))
+
+    // Horizontal scroll shifts rows and syncs header
+    assert(win.scroll_to(tbl.id + "/rows", 80, 0))
+    win.draw()
+    let rows_node = win.find(tbl.id + "/rows") ?! { assert(false); return }
+    assert(same(rows_node.scroll_x, 80))
+}
+
+test "Audit: TreeView virtualizes large trees and guards against cycles" {
+    let root = gui.TreeNode.new("root", "Root")
+    root.expanded = true
+    each 0 .. 500 as i {
+        root.add(gui.TreeNode.new("n%{i}", "Node %{i}"))
+    }
+    let tree = gui.TreeView{ roots: .{ root } }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().w(240).h(120).child(tree.render(win).size_full())
+    }), 300, 200)
+    assert(win.scene.has_text("Node 0"))
+    // Virtualized: distant rows are not built
+    assert(!win.scene.has_text("Node 450"))
+
+    // Cyclic graph must not infinite-loop or crash
+    let a = gui.TreeNode.new("a", "A")
+    let b = gui.TreeNode.new("b", "B")
+    a.expanded = true
+    b.expanded = true
+    a.add(b)
+    b.add(a)
+    let cyclic = gui.TreeView{ roots: .{ a } }
+    let win2 = gui.headless(view(fn(win) {
+        return gui.div().w(200).h(120).child(cyclic.render(win).size_full())
+    }), 240, 160)
+    assert(win2.scene.has_text("A") && win2.scene.has_text("B"))
+}
+
+test "Audit: Combobox keyboard arrow navigation and Enter selection" {
+    let picked = Array[String]{}
+    let combo = gui.Combobox.new(.{ "Apple", "Apricot", "Banana", "Cherry" })
+    combo.on_change = fn(i, v) { picked.append(v) }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(combo.render(win))
+    }), 300, 300)
+    win.click_on(combo.id)
+    win.type_text("a")
+    // Filtered: Apple (0), Apricot (1), Banana (2)
+    win.press(.down)
+    win.press(.down)
+    win.press(.enter)
+    assert(combo.value == "Banana")
+    assert(picked.length == 1 && picked[0] == "Banana")
+}
+
+test "Audit: NumberInput keyboard stepping, typing, and f64 precision" {
+    let num = gui.NumberInput.new(10, -100000000, 100000000, 2)
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(num.render(win))
+    }), 300, 120)
+    num.focus_handle(win).focus()
+    win.draw()
+    win.press(.up)
+    assert(num.value == 12)
+    win.press(.down)
+    win.press(.down)
+    assert(num.value == 8)
+    win.type_text("16777217")
+    win.press(.enter)
+    assert(num.value == 16777217)
+    // f32 would have rounded 16777217 to 16777216; f64 keeps exact precision
+    assert(win.scene.has_text("16777217"))
+}
+
+test "Audit: Popover arrow indicator, Tooltip measured placement, and PanelStack nwse cursor" {
+    let pop = gui.Popover{}
+    pop.placement = .top
+    pop.toggle()
+    let stack = gui.PanelStack{}
+    stack.add(gui.Panel.new("Win", fn() gui.Div { return gui.div().child("Body") }).move_to(20, 20).resize(200, 120))
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(80)
+            .child(pop.render(win, gui.button(win, "Open"), gui.div().w(120).h(40).child("PopContent")))
+            .child(gui.div().id("tipbtn").mt(100).w(80).h(24).tooltip("Short tip", .top))
+            .child(stack.render(win))
+    }), 400, 400)
+    // Popover emits an arrow triangle
+    let has_arrow = false
+    each win.scene.items as p {
+        if p.kind == .triangle : has_arrow = true
+    }
+    assert(has_arrow)
+    pop.close()
+    win.draw()
+
+    // Hover bottom-right resize handle of Panel -> cursor is .resize_nwse
+    win.move_to(215, 135)
+    assert(win.cursor == .resize_nwse)
+
+    // Tooltip with .top placement appears above the anchor
+    let tb = bounds(win, "tipbtn")
+    win.move_to(tb.center.x, tb.center.y)
+    win.advance(0.6)
+    let tip_txt = win.scene.find_text("Short tip") ?! { assert(false); return }
+    assert(tip_txt.bounds.bottom <= tb.y)
+}
+
+// ---- Fonts, CJK/URL wrapping, bindings, devtools, cache bounds ----
+
+test "Audit: CJK text and long URLs wrap inside narrow width" {
+    let win = gui.headless(view(fn(win) {
+        return gui.div().items_start()
+            .child(gui.div().id("cjk").w(60).child("这是一段很长的中文测试文本用于验证自动换行"))
+            .child(gui.div().id("url").w(120).child("https://example.com/very/long/path/to/some/resource"))
+    }), 300, 300)
+    assert(bounds(win, "cjk").h > 40)
+    assert(bounds(win, "url").h > 40)
+}
+
+test "Audit: Window.bind deduplicates, unbind removes, and allow_inspector guards F12" {
+    let hits = Array[String]{}
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full()
+            .on_action("a", fn() { hits.append("a") })
+            .on_action("b", fn() { hits.append("b") })
+    }), 200, 200)
+    win.bind("ctrl-k", "a") ! { assert(false); return }
+    win.bind("ctrl-k", "b") ! { assert(false); return }
+    win.press(.k, .{ ctrl: true })
+    assert(hits.length == 1 && hits[0] == "b")
+
+    assert(win.unbind("ctrl-k"))
+    assert(!win.unbind("ctrl-k"))
+    win.press(.k, .{ ctrl: true })
+    assert(hits.length == 1)
+
+    win.bind("ctrl-j", "a") ! { assert(false); return }
+    assert(win.unbind_action("a") == 1)
+
+    // allow_inspector = false prevents F12 from opening inspector
+    win.allow_inspector = false
+    win.press(.f12)
+    assert(!win.inspector_open)
+    win.allow_inspector = true
+    win.press(.f12)
+    assert(win.inspector_open)
+
+    // FontFile supports italic flag
+    win.add_font("custom", "nonexistent.ttf", .normal, true)
+    assert(win.fonts.length == 1 && win.fonts[0].italic)
+
+    // Announcements bounded at 256
+    each 0 .. 300 as i : win.announce("msg %{i}")
+    assert(win.announcements.length == 256)
+}

@@ -85,6 +85,7 @@ class GpuRenderer {
     max_textures: uint (128)
     verts: Array[sdl.Vertex] (.{})
     indices: Array[i32] (.{})
+    glyph_rgba: mut &[u8] ([u8]{})
 
     static fn create(ren: sdl.Renderer, scale: f32) GpuRenderer {
         return GpuRenderer{ ren: ren, scale: scale.max(1.0) }
@@ -101,6 +102,19 @@ class GpuRenderer {
     fn clear_glyph_atlas() {
         this.glyph_slots.clear()
         this.packer.reset()
+    }
+
+    fn invalidate_image(path: String) {
+        if path.length == 0 {
+            each this.img_cache as entry : entry.tex.destroy()
+            this.img_cache.clear()
+        } else {
+            let entry = this.img_cache.get(path) !? null
+            if isset(entry) {
+                entry.tex.destroy()
+                this.img_cache.remove(path)
+            }
+        }
     }
 
     fn ensure_atlas() ?sdl.Texture {
@@ -121,6 +135,12 @@ class GpuRenderer {
         let atlas = this.ensure_atlas() ?! return null
         let slot = this.packer.alloc(g.width, g.height)
         if !isset(slot) {
+            // Flush any pending text geometry that references old atlas UVs before clearing & overwriting
+            if this.verts.length > 0 {
+                this.ren.geometry(this.verts, this.indices, atlas)
+                this.verts.clear()
+                this.indices.clear()
+            }
             this.clear_glyph_atlas()
             slot = this.packer.alloc(g.width, g.height)
         }
@@ -132,7 +152,11 @@ class GpuRenderer {
         }
         // Upload white RGB + alpha coverage so vertex color modulation tints crisply on GPU
         let count = (g.width * g.height).to(uint)
-        let rgba = [u8]{ 0 x (count * 4) }
+        let needed = count * 4
+        if this.glyph_rgba.length < needed {
+            this.glyph_rgba = [u8]{ 0 x needed }
+        }
+        let rgba = this.glyph_rgba
         let i: uint = 0
         while i < count {
             let a = g.bitmap[i]
@@ -143,7 +167,7 @@ class GpuRenderer {
             rgba[o + 3] = a
             i++
         }
-        atlas.update(rgba, g.width * 4, sdl.Rect{ x: s.x, y: s.y, w: g.width, h: g.height })
+        atlas.update(rgba.range(0, needed), g.width * 4, sdl.Rect{ x: s.x, y: s.y, w: g.width, h: g.height })
         this.glyph_slots.set(key, s)
         return s
     }
@@ -439,7 +463,7 @@ class GpuRenderer {
             }
         }
         if !isset(img) : return
-        if key.length == 0 : key = "img:%{img.width}x%{img.height}:%{img.pixels.length}"
+        if key.length == 0 : key = image_content_key(img)
         let entry = this.upload_image(key, img) ?! return
         let tw = entry.w.to(f32); let th = entry.h.to(f32)
         let b = item.bounds
@@ -520,6 +544,19 @@ class GpuRenderer {
         this.img_cache.clear()
         this.glyph_slots.clear()
     }
+}
+
+fn image_content_key(img: image.Image) String {
+    let h: u64 = 14695981039346656037
+    let len = img.pixels.length
+    let step: uint = len <= 16384 ? 1 : (len / 4096).max(1)
+    let i: uint = 0
+    while i < len {
+        h = (h ^ img.pixels[i].to(u64)) * 1099511628211
+        i += step
+    }
+    if len > 0 : h = (h ^ img.pixels[len - 1].to(u64)) * 1099511628211
+    return "img:%{img.width}x%{img.height}:%{len}:%{h}"
 }
 
 fn to_fcolor(c: Color) sdl.FColor {

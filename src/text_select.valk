@@ -94,17 +94,9 @@ extend Window {
         let lx = this.text_line_x(n, line, inner)
         let rel_x = x - lx
         if rel_x <= 0 : return (line_idx, 0)
-        let best: uint = 0
-        let best_dist: f32 = rel_x.abs()
-        let i: uint = 0
-        while i < line.length {
-            i = next_boundary(line, i)
-            let d = (this.platform.text_width(line.range(0, i), n.resolved_font) - rel_x).abs()
-            if d < best_dist {
-                best = i
-                best_dist = d
-            }
-        }
+        let best = find_boundary_at_x(line, 0, line.length, rel_x, fn(i: uint) f32 {
+            return this.platform.text_width(line.range(0, i), n.resolved_font)
+        })
         return (line_idx, best)
     }
 

@@ -76,6 +76,7 @@ class Face {
         }
         let cached = this.glyphs.get(cp) !? null
         if isset(cached) : return cached
+        if this.glyphs.length >= 2048 : this.glyphs.clear()
         let color_g = this.ttf.rasterize_color_emoji(this.ttf.glyph_index(cp), this.px)
         let g = isset(color_g) ? color_g : this.ttf.rasterize(cp, this.px)
         this.glyphs.set(cp, g)
@@ -156,6 +157,7 @@ class Fonts {
             size: size, baseline: size * ascent / ratio, cap_mid: 0
         }
         face.cap_mid = glyph_optical_middle(face, 72, scale)
+        if this.faces.length >= 128 : this.faces.clear()
         this.faces.set(key, face)
         return face
     }
@@ -319,10 +321,10 @@ class Fonts {
         if name == "" : return this.builtin_ttf(weight, italic)
         let win = this.window ?! return this.builtin_ttf(weight, italic)
         let best: ?String = null
-        let best_distance: int = 100
+        let best_distance: int = 1000
         each win.fonts as f {
             if f.name != name : continue
-            let d = (f.weight.to(int) - weight.to(int)).abs()
+            let d = (f.weight.to(int) - weight.to(int)).abs() + (f.italic == italic ? 0 : 10)
             if d < best_distance {
                 best = f.path
                 best_distance = d
@@ -362,26 +364,6 @@ fn ttf_metrics(ttf: TtfFont) (f32, f32) {
     if !ttf.valid || ttf.units_per_em <= 0 || ttf.ascent - ttf.descent <= 0 : return (EM_SCALE, 0.97)
     let units = ttf.units_per_em
     return ((ttf.ascent - ttf.descent).to(f32) / units, ttf.ascent.to(f32) / units)
-}
-
-/// A font collection (.ttc) turned into a plain font file of its first font: that font's table
-/// directory is written over the collection header. Table offsets count from the file start, so
-/// they stay valid.
-fn ttc_first_font(data: String) String {
-    if data.length < 16 || data.range(0, 4) != "ttcf" : return data
-    let offset = read_u32(data, 12).to(uint)
-    if offset + 12 > data.length : return data
-    let tables = read_u16(data, offset + 4).to(uint)
-    let dir = 12 + 16 * tables
-    if offset + dir > data.length : return data
-    return data.range(offset, dir) + data.range(dir, data.length - dir)
-}
-
-fn read_u32(d: String, at: uint) u32 {
-    return (d[at].to(u32) << 24) | (d[at + 1].to(u32) << 16) | (d[at + 2].to(u32) << 8) | d[at + 3].to(u32)
-}
-fn read_u16(d: String, at: uint) u32 {
-    return (d[at].to(u32) << 8) | d[at + 1].to(u32)
 }
 
 fn is_zero_width(cp: u32) bool {

@@ -257,6 +257,44 @@ enum NodeKind { div, text, canvas, image }
     return d
 }
 
+global img_bytes_view_cache: Map[image.Image] (.{})
+global img_bytes_view_bytes: uint (0)
+value MAX_IMG_VIEW_CACHE_BYTES (64 * 1024 * 1024)
+
+fn clear_img_bytes_view_cache() {
+    img_bytes_view_cache.clear()
+    img_bytes_view_bytes = 0
+}
+
+/// Zero-copy slice variant of `img_bytes`: decodes raw image bytes (PNG/JPG/BMP/QOI/WebP/GIF)
+/// directly from `local &[u8]` without copying the byte buffer, caching decoded RGBA images
+/// by content hash within a bounded memory budget.
++ fn img_bytes_view(bytes: local &[u8]) Div {
+    let d = Div{ kind: .image }
+    if bytes.length == 0 : return d
+    let key = "imgv:%{fnv1a_bytes(bytes)}:%{bytes.length}"
+    let cached = img_bytes_view_cache.get(key) !? null
+    if isset(cached) {
+        d.image_obj = cached
+        return d
+    }
+    let decoded = image.decode(bytes) !? null
+    if isset(decoded) {
+        let rgba = decoded.to_rgba()
+        let sz = rgba.pixels.length
+        if img_bytes_view_cache.length >= 128 || img_bytes_view_bytes + sz > MAX_IMG_VIEW_CACHE_BYTES {
+            img_bytes_view_cache.clear()
+            img_bytes_view_bytes = 0
+        }
+        if sz <= MAX_IMG_VIEW_CACHE_BYTES {
+            img_bytes_view_cache.set(key, rgba)
+            img_bytes_view_bytes += sz
+        }
+        d.image_obj = rgba
+    }
+    return d
+}
+
 /// An image from an already-decoded `image.Image`.
 + fn img_from(img: image.Image) Div {
     let d = Div{ kind: .image }

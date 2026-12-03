@@ -159,16 +159,21 @@ fn next_widget_id(kind: String) String {
                 if e.key == .enter || e.key == .space {
                     if this.popup.open {
                         this.popup.close()
-                        this.select(this.highlighted)
+                        if this.options.length > 0 : this.select(this.highlighted)
                     } else {
                         this.toggle(win)
                     }
                 } else if e.key == .down {
-                    if this.popup.open : this.highlighted = (this.highlighted + 1).min(this.options.length - 1)
-                    else : this.select((this.selected + 1).min(this.options.length - 1))
+                    if this.options.length > 0 {
+                        let max_idx = this.options.length - 1
+                        if this.popup.open : this.highlighted = (this.highlighted + 1).min(max_idx)
+                        else : this.select((this.selected + 1).min(max_idx))
+                    }
                 } else if e.key == .up {
-                    if this.popup.open : this.highlighted = this.highlighted - this.highlighted.min(1)
-                    else : this.select(this.selected - this.selected.min(1))
+                    if this.options.length > 0 {
+                        if this.popup.open : this.highlighted = this.highlighted - this.highlighted.min(1)
+                        else : this.select(this.selected - this.selected.min(1))
+                    }
                 } else {
                     return
                 }
@@ -291,20 +296,67 @@ fn next_widget_id(kind: String) String {
         host.child(trigger)
         if this.open {
             let b = win.bounds_of(this.id) ?? Bounds{ x: win.mouse_x, y: win.mouse_y, w: 40, h: 32 }
+            let prev_card = win.bounds_of(this.id + "/card")
+            let cw = isset(prev_card) && prev_card.w > 0 ? prev_card.w : 200
+            let ch = isset(prev_card) && prev_card.h > 0 ? prev_card.h : 80
+            let arrow_sz: f32 = 6
+            let gap: f32 = arrow_sz + 2
+            let eff = this.placement
+            if eff == .auto : eff = .bottom
+            if eff == .bottom && b.bottom + gap + ch > win.height && b.y - gap - ch >= 4 : eff = .top
+            else if eff == .top && b.y - gap - ch < 4 && b.bottom + gap + ch <= win.height : eff = .bottom
+            else if eff == .right && b.right + gap + cw > win.width && b.x - gap - cw >= 4 : eff = .left
+            else if eff == .left && b.x - gap - cw < 4 && b.right + gap + cw <= win.width : eff = .right
+
             let px = b.x
-            let py = b.bottom + 8
-            let above = b.y - 8
-            if this.placement == .top {
-                px = b.x
-                py = (b.y - 120).max(8)
-            } else if this.placement == .right {
-                px = b.right + 8
-                py = b.y
-            } else if this.placement == .left {
-                px = (b.x - 220).max(8)
-                py = b.y
+            let py = b.bottom + gap
+            let above = b.y - gap
+            if eff == .top {
+                px = b.x + (b.w - cw) * 0.5
+                py = (b.y - ch - gap).max(4)
+            } else if eff == .bottom {
+                px = b.x + (b.w - cw) * 0.5
+                py = b.bottom + gap
+            } else if eff == .right {
+                px = b.right + gap
+                py = b.y + (b.h - ch) * 0.5
+            } else if eff == .left {
+                px = (b.x - cw - gap).max(4)
+                py = b.y + (b.h - ch) * 0.5
             }
-            let card_box = div().p(10).bg(t.elevated).border(1).border_color(t.border).rounded(t.radius + 2).shadow_lg().child(content)
+            px = clamp32(px, 4, (win.width - cw - 4).max(4))
+            py = clamp32(py, 4, (win.height - ch - 4).max(4))
+
+            let fill_col = t.elevated
+            let border_col = t.border
+            let arrow_dir = eff
+            let arrow_x = clamp32(b.center.x - px, 12, (cw - 12).max(12))
+            let arrow_y = clamp32(b.center.y - py, 12, (ch - 12).max(12))
+            let card_box = div().id(this.id + "/card").relative().p(10).bg(fill_col).border(1).border_color(border_col).rounded(t.radius + 2).shadow_lg()
+                .child(content)
+                .child(canvas(fn(p, cb) {
+                    if arrow_dir == .bottom {
+                        let ax = cb.x + arrow_x
+                        p.triangle(.{ x: ax, y: cb.y - arrow_sz }, .{ x: ax - arrow_sz, y: cb.y + 1 }, .{ x: ax + arrow_sz, y: cb.y + 1 }, fill_col)
+                        p.line(ax - arrow_sz, cb.y, ax, cb.y - arrow_sz, border_col, 1)
+                        p.line(ax, cb.y - arrow_sz, ax + arrow_sz, cb.y, border_col, 1)
+                    } else if arrow_dir == .top {
+                        let ax = cb.x + arrow_x
+                        p.triangle(.{ x: ax, y: cb.bottom + arrow_sz }, .{ x: ax - arrow_sz, y: cb.bottom - 1 }, .{ x: ax + arrow_sz, y: cb.bottom - 1 }, fill_col)
+                        p.line(ax - arrow_sz, cb.bottom, ax, cb.bottom + arrow_sz, border_col, 1)
+                        p.line(ax, cb.bottom + arrow_sz, ax + arrow_sz, cb.bottom, border_col, 1)
+                    } else if arrow_dir == .right {
+                        let ay = cb.y + arrow_y
+                        p.triangle(.{ x: cb.x - arrow_sz, y: ay }, .{ x: cb.x + 1, y: ay - arrow_sz }, .{ x: cb.x + 1, y: ay + arrow_sz }, fill_col)
+                        p.line(cb.x, ay - arrow_sz, cb.x - arrow_sz, ay, border_col, 1)
+                        p.line(cb.x - arrow_sz, ay, cb.x, ay + arrow_sz, border_col, 1)
+                    } else if arrow_dir == .left {
+                        let ay = cb.y + arrow_y
+                        p.triangle(.{ x: cb.right + arrow_sz, y: ay }, .{ x: cb.right - 1, y: ay - arrow_sz }, .{ x: cb.right - 1, y: ay + arrow_sz }, fill_col)
+                        p.line(cb.right, ay - arrow_sz, cb.right + arrow_sz, ay, border_col, 1)
+                        p.line(cb.right + arrow_sz, ay, cb.right, ay + arrow_sz, border_col, 1)
+                    }
+                }).absolute().inset(0).click_through())
             let pop = anchored(px, py, above).on_dismiss(fn() { this.close() }).child(card_box)
             if !this.hover_trigger {
                 host.child(anchored(0, 0).w(win.width).h(win.height).on_mouse_down(fn(e) { this.close() }))
@@ -448,7 +500,7 @@ fn next_widget_id(kind: String) String {
                 .child(bar)
                 .child(body)
             if panel.resizable {
-                frame.child(div().absolute().right(0).bottom(0).size(16).cursor(.resize_ns)
+                frame.child(div().absolute().right(0).bottom(0).size(16).cursor(.resize_nwse)
                     .on_mouse_down(fn(e) {
                         panel.drag_x = panel.x + panel.w - e.x
                         panel.drag_y = panel.y + panel.h - e.y

@@ -33,7 +33,7 @@ fn a11y_announce_os(text: String) {
     // Only invoke speech-dispatcher when the user explicitly opted into OS screen-reader output
     let active = core.getenv("VALK_GUI_A11Y") !? ""
     if active == "" || active == "0" : return
-    let p = core.Process.start("spd-say", .{ "-e", text }, stdout: .discard, stderr: .discard) ! return
+    let p = core.Process.start("spd-say", .{ "-e", "--", text }, stdout: .discard, stderr: .discard) ! return
     p.detach() _
     #end
 }
@@ -53,34 +53,92 @@ fn post_ns_a11y_notif(elem: ?ptr, notif: ?ptr, info: ?ptr) {
 }
 #end
 
+/// Appends `nodes` serialized as JSON into caller-provided `out`, avoiding intermediate allocations.
++ fn accessibility_nodes_to_json_into(nodes: Array[AccessibleNode], out: ByteBuffer) {
+    out.write_byte('[')
+    each nodes as n, idx {
+        if idx > 0 : out.write_byte(',')
+        out.write("{\"role\":\"")
+        out.write(n.role.name())
+        out.write("\",\"id\":\"")
+        json_esc_into(n.id, out)
+        out.write("\",\"label\":\"")
+        json_esc_into(n.label, out)
+        out.write("\",\"bounds\":{\"x\":")
+        out.write_int_ascii(round32(n.bounds.x).to(int))
+        out.write(",\"y\":")
+        out.write_int_ascii(round32(n.bounds.y).to(int))
+        out.write(",\"w\":")
+        out.write_int_ascii(round32(n.bounds.w).to(int))
+        out.write(",\"h\":")
+        out.write_int_ascii(round32(n.bounds.h).to(int))
+        out.write("},\"disabled\":")
+        out.write(n.disabled ? "true" : "false")
+        out.write(",\"focused\":")
+        out.write(n.focused ? "true" : "false")
+        let ck = n.checked
+        if isset(ck) {
+            let v: bool = ck
+            out.write(",\"checked\":")
+            out.write(v ? "true" : "false")
+        }
+        let ex = n.expanded
+        if isset(ex) {
+            let v: bool = ex
+            out.write(",\"expanded\":")
+            out.write(v ? "true" : "false")
+        }
+        let sel = n.selected
+        if isset(sel) {
+            let v: bool = sel
+            out.write(",\"selected\":")
+            out.write(v ? "true" : "false")
+        }
+        let val = n.value
+        if isset(val) {
+            out.write(",\"value\":")
+            out.write("%{val}")
+        }
+        out.write_byte('}')
+    }
+    out.write_byte(']')
+}
+
 /// Serializes an array of `AccessibleNode`s to JSON (suitable for external assistive tools,
 /// AT-SPI bridges, or snapshot testing).
 + fn accessibility_nodes_to_json(nodes: Array[AccessibleNode]) String {
-    let parts = Array[String]{}
-    each nodes as n {
-        let fields = Array[String]{
-            "\"role\":\"" + n.role.name() + "\""
-            "\"id\":\"" + json_esc(n.id) + "\""
-            "\"label\":\"" + json_esc(n.label) + "\""
-            "\"bounds\":{\"x\":%{round32(n.bounds.x).to(int)},\"y\":%{round32(n.bounds.y).to(int)},\"w\":%{round32(n.bounds.w).to(int)},\"h\":%{round32(n.bounds.h).to(int)}}"
-            "\"disabled\":%{n.disabled}"
-            "\"focused\":%{n.focused}"
+    let out = ByteBuffer.new(nodes.length * 96 + 2)
+    accessibility_nodes_to_json_into(nodes, out)
+    return out.to_string()
+}
+
+fn json_esc_into(s: String, out: ByteBuffer) {
+    let hex = "0123456789abcdef"
+    let i: uint = 0
+    while i < s.length {
+        let b = s[i]
+        if b == '\\' : out.write("\\\\")
+        else if b == '"' : out.write("\\\"")
+        else if b == '\n' : out.write("\\n")
+        else if b == '\r' : out.write("\\r")
+        else if b == '\t' : out.write("\\t")
+        else if b == 0x08 : out.write("\\b")
+        else if b == 0x0c : out.write("\\f")
+        else if b < 0x20 {
+            out.write("\\u00")
+            out.write_byte(hex[(b >> 4).to(uint)])
+            out.write_byte(hex[(b & 0x0f).to(uint)])
+        } else {
+            out.write_byte(b)
         }
-        let ck = n.checked
-        if isset(ck) : fields.append("\"checked\":%{ck}")
-        let ex = n.expanded
-        if isset(ex) : fields.append("\"expanded\":%{ex}")
-        let sel = n.selected
-        if isset(sel) : fields.append("\"selected\":%{sel}")
-        let val = n.value
-        if isset(val) : fields.append("\"value\":%{val}")
-        parts.append("{" + fields.join(",") + "}")
+        i++
     }
-    return "[" + parts.join(",") + "]"
 }
 
 fn json_esc(s: String) String {
-    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    let out = ByteBuffer.new(s.length)
+    json_esc_into(s, out)
+    return out.to_string()
 }
 
 extend Window {

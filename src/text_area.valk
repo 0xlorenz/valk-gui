@@ -68,6 +68,10 @@ struct TextMatch {
     visual: Array[VisualRow] (.{})
     visual_version: uint (999999999)
     visual_width: f32 (-1)
+    cached_matches: Array[TextMatch] (.{})
+    match_version: uint (999999999)
+    match_query: String ("")
+    match_case: bool (false)
 
     + static fn new(text: String ("")) TextArea {
         let a = TextArea{}
@@ -181,24 +185,32 @@ struct TextMatch {
         this.replace_open = false
     }
 
-    /// Returns all matches of `find_input.text` in the document.
+    /// Returns all matches of `find_input.text` in the document (cached by version, query, and case sensitivity).
     + fn find_matches() Array[TextMatch] {
-        let out = Array[TextMatch]{}
         let q = this.find_input.text
-        if q.length == 0 : return out
-        let needle = this.case_sensitive ? q : q.lower()
-        each this.lines as line, r {
-            let hay = this.case_sensitive ? line : line.lower()
-            let pos: uint = 0
-            while pos + needle.length <= hay.length {
-                if hay.range(pos, needle.length) == needle {
-                    out.append(.{ row: r, col: pos, len: needle.length })
-                    pos += needle.length.max(1)
-                } else {
-                    pos++
+        if this.match_version == this.version && this.match_query == q && this.match_case == this.case_sensitive {
+            return this.cached_matches
+        }
+        let out = Array[TextMatch]{}
+        if q.length > 0 {
+            let needle = this.case_sensitive ? q : q.lower()
+            each this.lines as line, r {
+                let hay = this.case_sensitive ? line : line.lower()
+                let pos: uint = 0
+                while pos + needle.length <= hay.length {
+                    if hay.range(pos, needle.length) == needle {
+                        out.append(.{ row: r, col: pos, len: needle.length })
+                        pos += needle.length.max(1)
+                    } else {
+                        pos++
+                    }
                 }
             }
         }
+        this.cached_matches = out
+        this.match_version = this.version
+        this.match_query = q
+        this.match_case = this.case_sensitive
         return out
     }
 
@@ -268,15 +280,25 @@ struct TextMatch {
         let hits = this.find_matches()
         if hits.length == 0 : return 0
         this.remember("replace_all")
-        let rep = this.replace_input.text
+        let rep = this.replace_input.text.replace("\r\n", "\n").replace("\r", "\n")
+        let has_nl = rep.contains("\n")
         let i = hits.length
         while i > 0 {
             i--
             let h = hits.get(i) !!
             let line = this.line(h.row)
             let updated = line.range(0, h.col) + rep + line.range(h.col + h.len, line.length - h.col - h.len)
-            this.lines.set(h.row, updated) _
+            if has_nl {
+                let parts = updated.split("\n")
+                this.lines.set(h.row, parts.get(0) !? "") _
+                each 1 .. parts.length - 1 as k {
+                    this.lines.insert(h.row + k, parts.get(k) !? "") _
+                }
+            } else {
+                this.lines.set(h.row, updated) _
+            }
         }
+        this.row = this.row.min(this.lines.length - 1)
         this.col = this.col.min(this.line(this.row).length)
         this.collapse()
         this.changed()
@@ -291,6 +313,18 @@ struct TextMatch {
         let editor = canvas(fn(p, b) { this.paint(win, p, b) }).flex_1().min_h(this.line_height())
             .on_mouse_down(fn(e) {
                 let r, c = this.position_at(win, e.x, e.y)
+                if e.button == .middle {
+                    this.row = r
+                    this.col = c
+                    this.collapse()
+                    if !this.read_only {
+                        let ptext = win.primary_selection()
+                        if ptext.length > 0 : this.insert(ptext)
+                    }
+                    this.goal_x = -1
+                    this.reveal = true
+                    return
+                }
                 if e.click_count == 2 {
                     let text = this.line(r)
                     this.row = r
@@ -397,21 +431,36 @@ struct TextMatch {
     }
 
     // Where the row that starts at `start` ends: after the last space that fits, or at the last
-    // character that fits for a word longer than the row
+    // character that fits for a word longer than the row (O(log N) width queries).
     - fn wrap_end(win: Window, r: uint, start: uint, width: f32) uint {
         let text = this.line(r)
         if this.width_of(win, r, start, text.length) <= width : return text.length
-        let fit = next_boundary(text, start)
-        let space_break: uint = 0
-        let i = fit
-        while i < text.length {
-            let next = next_boundary(text, i)
-            if this.width_of(win, r, start, next) > width : break
-            fit = next
-            if text[i] == ' ' : space_break = next
-            i = next
+        let lo = next_boundary(text, start)
+        if lo >= text.length : return text.length
+        let hi = text.length
+        while true {
+            let next_lo = next_boundary(text, lo)
+            if next_lo >= hi : break
+            let raw_mid = lo + (hi - lo) / 2
+            let mid = raw_mid
+            while mid < hi && (text[mid] & 0xc0) == 0x80 : mid++
+            if mid >= hi : mid = prev_boundary(text, raw_mid)
+            if mid <= lo : mid = next_lo
+            if mid >= hi : break
+            if this.width_of(win, r, start, mid) <= width {
+                lo = mid
+            } else {
+                hi = mid
+            }
         }
-        return space_break > start ? space_break : fit
+        let fit = lo
+        let min_break = next_boundary(text, start)
+        let k = fit
+        while k > min_break {
+            if text[k - 1] == ' ' : return k
+            k--
+        }
+        return fit
     }
 
     - fn visual_row(win: Window, index: uint) VisualRow {
@@ -442,17 +491,9 @@ struct TextMatch {
         // A wrapped row ends before the next row's first character
         let last_row = vi + 1 >= rows.length || (rows.get(vi + 1) !? vr).line != vr.line
         let limit = last_row ? end : prev_boundary(text, end).max(vr.start)
-        let best = vr.start
-        let best_distance = local.abs()
-        let i = vr.start
-        while i < limit {
-            i = next_boundary(text, i)
-            let d = (this.width_of(win, vr.line, vr.start, i) - local).abs()
-            if d < best_distance {
-                best = i
-                best_distance = d
-            }
-        }
+        let best = find_boundary_at_x(text, vr.start, limit, local, fn(i: uint) f32 {
+            return this.width_of(win, vr.line, vr.start, i)
+        })
         return (vr.line, best)
     }
 
@@ -500,25 +541,52 @@ struct TextMatch {
         let text_x = b.x + gutter
         let text_h = round32(this.size * 1.4)
         if this.line_numbers : p.fill(.{ x: b.x, y: b.y, w: gutter - 8, h: b.h }, theme.background.opacity(0.35))
+        // Fetch cached search matches once per frame before the visible-row loop
+        let has_find = this.find_open && this.find_input.text.length > 0
+        let find_hits = has_find ? this.find_matches() : Array[TextMatch]{}
+        // Binary search the first match at or after the first visible line
+        let match_cursor: uint = 0
+        if find_hits.length > 0 && first < last {
+            let first_line = (rows.get(first) !? VisualRow{ line: 0, start: 0, len: 0 }).line
+            let lo: uint = 0
+            let hi = find_hits.length
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                let hm = find_hits.get(mid) !!
+                if hm.row < first_line : lo = mid + 1
+                else : hi = mid
+            }
+            match_cursor = lo
+        }
         // Colors are worked out per line, and reused for its wrapped rows
         let colors_line: uint = 0
         let colors: ?Array[(uint, Color)] = null
+        let max_vis_w: f32 = 0
         each first .. last - first as vi {
             let vr = rows.get(vi) ! break
             let r = vr.line
             let y = b.y + 4 + vi.to(f32) * lh - this.scroll_y
             let content = this.line(r)
             let seg_end = vr.start + vr.len
+            if !this.wrap && vr.len > 0 {
+                max_vis_w = max_vis_w.max(this.width_of(win, r, vr.start, seg_end))
+            }
             if this.line_numbers && vr.start == 0 {
                 let label = (r + 1).to(String)
                 let lw = p.text_width(label, this.size, .normal, this.font)
                 p.text(b.x + gutter - 14 - lw, y + (lh - text_h) / 2, label, r == this.row && focused ? theme.text : theme.muted, this.size, .normal, this.font)
             }
             p.clip(.{ x: text_x - 2, y: b.y, w: b.w - gutter + 2, h: b.h })
-            if this.find_open && this.find_input.text.length > 0 {
-                let matches = this.find_matches()
-                each matches as hit {
-                    if hit.row != r : continue
+            if find_hits.length > 0 {
+                while match_cursor < find_hits.length {
+                    let hm = find_hits.get(match_cursor) !!
+                    if hm.row >= r : break
+                    match_cursor++
+                }
+                let mi = match_cursor
+                while mi < find_hits.length {
+                    let hit = find_hits.get(mi) !!
+                    if hit.row > r : break
                     let from = hit.col.max(vr.start)
                     let to = (hit.col + hit.len).min(seg_end)
                     if from < to {
@@ -526,6 +594,7 @@ struct TextMatch {
                         let ex = this.width_of(win, r, vr.start, to)
                         p.fill(.{ x: text_x + sx - this.scroll_x, y: y, w: (ex - sx).max(2), h: lh }, theme.warning.opacity(0.32))
                     }
+                    mi++
                 }
             }
             if selecting && r >= r1 && r <= r2 {
@@ -584,6 +653,22 @@ struct TextMatch {
         }
         if this.lines.length == 1 && this.line(0).length == 0 && this.placeholder.length > 0 {
             p.text(text_x, b.y + 4 + (lh - text_h) / 2, this.placeholder, theme.muted, this.size, .normal, this.font)
+        }
+        // Visible scrollbars when content overflows the viewport
+        let total_h = this.content_height(win)
+        if total_h > b.h + 0.5 && b.h > 8 {
+            let max_y = (total_h - b.h).max(1)
+            let thumb_h = (b.h * b.h / total_h).max(24).min(b.h - 4)
+            let thumb_y = b.y + 2 + (b.h - 4 - thumb_h) * clamp32(this.scroll_y / max_y, 0, 1)
+            p.fill(.{ x: b.right - 8, y: thumb_y, w: 5, h: thumb_h }, theme.muted.opacity(0.45), 2.5)
+        }
+        let text_room = (b.w - gutter - 8).max(1)
+        let total_w = max_vis_w.max(this.scroll_x + text_room)
+        if !this.wrap && (max_vis_w > text_room + 0.5 || this.scroll_x > 0.5) && text_room > 24 {
+            let max_x = (total_w - text_room).max(1)
+            let thumb_w = (text_room * text_room / total_w).max(24).min(text_room)
+            let thumb_x = text_x + (text_room - thumb_w) * clamp32(this.scroll_x / max_x, 0, 1)
+            p.fill(.{ x: thumb_x, y: b.bottom - 7, w: thumb_w, h: 5 }, theme.muted.opacity(0.45), 2.5)
         }
     }
 

@@ -66,6 +66,7 @@ extend Window {
     /// call returns `target` right away.
     + fn transition(key: String, target: f32, seconds: f64 (0.15)) f32 {
         let tr = this.transitions.get(key) ! {
+            if this.transitions.length >= 1024 : this.transitions.clear()
             this.transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds })
             return target
         }
@@ -146,8 +147,19 @@ extend Window {
     fn next_due() f64 {
         let next: f64 = this.wake_at
         each this.timers as t : next = next.min(t.due)
+        if this.tasks.length > 0 || this.frame_requested || this.dirty {
+            next = next.min(this.time + 0.016)
+        }
         return next
     }
+}
+
+/// Safely computes an SDL `wait_event_timeout` duration in `[1, 16]` ms without float-to-int overflow UB.
+fn compute_wait_ms(next_due: f64, now: f64) i32 {
+    let delta_ms = (next_due - now) * 1000.0
+    if !(delta_ms > 1.0) : return 1
+    if delta_ms >= 16.0 : return 16
+    return delta_ms.to(i32).max(1).min(16)
 }
 
 fn transition_value(tr: Transition, now: f64) f32 {

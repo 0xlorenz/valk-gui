@@ -1,11 +1,13 @@
 
 use image
+use valk.math
 
 /// A font file for a family used with `Styled.font`.
 + struct FontFile {
     + name: String
     + path: String
     + weight: FontWeight (.normal)
+    + italic: bool (false)
 }
 
 /// How `run` opens the window.
@@ -41,14 +43,18 @@ use image
     /// Font files tried, before the system's, for characters the fonts in use lack (such as
     /// Chinese or Japanese). `.ttf`, `.otf` or the first font of a `.ttc`.
     + fallback_fonts: Array[String] (.{})
-    /// Path to an image file (such as a `.png`) for the window icon on X11 and Windows.
+    /// Desktop application identifier (Wayland `app_id` / X11 `WM_CLASS`), matching `<app_id>.desktop`.
+    + app_id: String ("")
+    /// Path to an image file (such as a `.png`) for the window icon.
     + icon: String ("")
-    /// Raw PNG bytes (for example from `#embed`) for the window icon on X11 and Windows.
+    /// Raw PNG bytes (for example from `#embed`) for the window icon.
     + icon_png: String ("")
     /// Saves the third frame to this PNG file and closes the window, for tests and images.
     + screenshot: String ("")
     /// Opens the window hidden.
     + hidden: bool (false)
+    /// Allows opening the built-in F12 layout & style inspector (set `false` in production builds).
+    + allow_inspector: bool (true)
     /// Called when the user attempts to close the window; return `false` to cancel closing.
     + on_close_request: ?fn(Window)(bool) (null)
     /// Called right before the window closes, while its size and `maximized` state are still valid.
@@ -125,6 +131,8 @@ struct ColorTransition {
     + debug_overlay: bool (false)
     /// Opens the interactive layout & style inspector overlay (toggle with F12).
     + inspector_open: bool (false)
+    /// Whether the F12 layout & style inspector shortcut is enabled.
+    + allow_inspector: bool (true)
     inspected_key: u64 (0)
     /// Active rendering backend name (e.g. `"gpu (vulkan)"`, `"gpu (metal)"`, `"software"`).
     ~+ renderer_name: String ("headless")
@@ -189,6 +197,8 @@ struct ColorTransition {
     max_width: i32 (0)
     max_height: i32 (0)
     display_id: u32 (0)
+    virtual_lists: Map[VirtualListState] (.{})
+    on_invalidate_image: ?fn(String)() (null)
 
     + static fn new(root: Render, width: f32, height: f32, platform: Platform, theme: Theme (Theme.dark())) Window {
         return Window{ root: root, width: width, height: height, platform: platform, theme: theme }
@@ -332,10 +342,19 @@ struct ColorTransition {
         return .normal
     }
 
-    /// Adds a font family for `Styled.font`. Add one file per weight that is used; others fall
-    /// back to the closest added weight.
-    + fn add_font(name: String, path: String, weight: FontWeight (.normal)) {
-        this.fonts.append(.{ name: name, path: path, weight: weight })
+    /// Adds a font family for `Styled.font`. Add one file per weight/style that is used; others fall
+    /// back to the closest added weight and style.
+    + fn add_font(name: String, path: String, weight: FontWeight (.normal), italic: bool (false)) {
+        this.fonts.append(.{ name: name, path: path, weight: weight, italic: italic })
+    }
+
+    /// Invalidates cached image data for `path` (or all cached images when `path` is empty),
+    /// forcing reload from disk on the next frame.
+    + fn invalidate_image(path: String ("")) {
+        if path.length == 0 : clear_img_bytes_view_cache()
+        let cb = this.on_invalidate_image
+        if isset(cb) : cb(path)
+        this.dirty = true
     }
 
     + fn clipboard() String { return this.platform.clipboard() }
@@ -372,8 +391,14 @@ struct ColorTransition {
     /// Records a screen-reader / accessibility announcement and forwards it to the OS bridge.
     + fn announce(text: String) {
         if text.length == 0 : return
+        if this.announcements.length >= 256 : this.announcements.remove(0)
         this.announcements.append(text)
         a11y_announce_os(text)
+    }
+
+    fn set_scroll_state(key: u64, pt: Point) {
+        if !this.scroll_state.has(key) && this.scroll_state.length >= 2048 : this.scroll_state.clear()
+        this.scroll_state.set(key, pt)
     }
 
     /// Updates window focus state and notifies `on_window_focus`.
@@ -395,7 +420,7 @@ struct ColorTransition {
         let ny = s.overflow_y == .scroll ? clamp32(y, 0, max_y) : 0
         node.scroll_x = nx
         node.scroll_y = ny
-        this.scroll_state.set(node.key, .{ x: nx, y: ny })
+        this.set_scroll_state(node.key, .{ x: nx, y: ny })
         this.scroll_targets.remove(node.key)
         return true
     }
@@ -405,7 +430,7 @@ struct ColorTransition {
         let node = this.find(id) ?! return false
         let moved = scroll_by(node, dx, dy)
         if moved {
-            this.scroll_state.set(node.key, .{ x: node.scroll_x, y: node.scroll_y })
+            this.set_scroll_state(node.key, .{ x: node.scroll_x, y: node.scroll_y })
             this.scroll_targets.remove(node.key)
         }
         return moved
@@ -433,7 +458,7 @@ struct ColorTransition {
                 }
                 if dx != 0 || dy != 0 {
                     if scroll_by(p, dx, dy) {
-                        this.scroll_state.set(p.key, .{ x: p.scroll_x, y: p.scroll_y })
+                        this.set_scroll_state(p.key, .{ x: p.scroll_x, y: p.scroll_y })
                         moved = true
                     }
                 }
@@ -519,10 +544,10 @@ struct ColorTransition {
             let dx = target.x - cur.x
             let dy = target.y - cur.y
             if dx.abs() < 0.5 && dy.abs() < 0.5 {
-                this.scroll_state.set(key, target)
+                this.set_scroll_state(key, target)
                 done.append(key)
             } else {
-                this.scroll_state.set(key, .{ x: cur.x + dx * 0.35, y: cur.y + dy * 0.35 })
+                this.set_scroll_state(key, .{ x: cur.x + dx * 0.35, y: cur.y + dy * 0.35 })
                 this.request_frame()
             }
         }
@@ -644,6 +669,7 @@ struct ColorTransition {
 
     fn transition_color(key: String, target: Color, seconds: f64) Color {
         let tr = this.color_transitions.get(key) ! {
+            if this.color_transitions.length >= 1024 : this.color_transitions.clear()
             this.color_transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds })
             return target
         }
@@ -660,7 +686,7 @@ struct ColorTransition {
     fn save_scroll(n: Div) {
         let s = n.style
         if s.overflow_x == .scroll || s.overflow_y == .scroll {
-            this.scroll_state.set(n.key, .{ x: n.scroll_x, y: n.scroll_y })
+            this.set_scroll_state(n.key, .{ x: n.scroll_x, y: n.scroll_y })
         }
         each n.child_nodes as child : this.save_scroll(child)
     }
@@ -681,42 +707,63 @@ struct ColorTransition {
         let a = alpha * s.alpha
         if n.is_disabled : a *= 0.5
         let b = n.bounds
-        // Outside the clip: nothing of it shows, unless children overflow it
+        let clips = s.overflow_x != .visible || s.overflow_y != .visible
+        let self_visible = true
         if this.clip_stack.length > 0 {
             let clip = this.clip_stack.last() !!
-            if b.x >= clip.right || b.y >= clip.bottom || b.right <= clip.x || b.bottom <= clip.y : return
+            let pb = b
+            if s.rotate_deg != 0 {
+                let diag = math.sqrt((b.w * b.w + b.h * b.h).to(f64)).to(f32)
+                let cx = b.x + b.w * 0.5
+                let cy = b.y + b.h * 0.5
+                pb = .{ x: cx - diag * 0.5, y: cy - diag * 0.5, w: diag, h: diag }
+            }
+            let sh = s.box_shadow
+            if isset(sh) {
+                let pad = sh.spread + sh.blur * 2 + 4
+                let sb = Bounds{ x: b.x + sh.x - pad, y: b.y + sh.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 }
+                let x0 = pb.x.min(sb.x); let y0 = pb.y.min(sb.y)
+                let x1 = pb.right.max(sb.right); let y1 = pb.bottom.max(sb.bottom)
+                pb = .{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+            }
+            if pb.x >= clip.right || pb.y >= clip.bottom || pb.right <= clip.x || pb.bottom <= clip.y {
+                self_visible = false
+                if n.kind != .div || clips || n.child_nodes.length == 0 : return
+            }
         }
         let corners = s.corners().clamp(b.w, b.h)
-        if s.blur_radius > 0 {
-            this.scene.add(.{ kind: .blur, bounds: b, width: s.blur_radius, corners: corners })
-        }
-        let shadow = s.box_shadow
-        if isset(shadow) {
-            let sb = Bounds{ x: b.x + shadow.x - shadow.spread, y: b.y + shadow.y - shadow.spread, w: b.w + shadow.spread * 2, h: b.h + shadow.spread * 2 }
-            this.scene.add(.{ kind: .shadow, bounds: sb, color: shadow.color.fade(a), width: shadow.blur, corners: corners.grow(shadow.spread) })
-        }
-        let bg = s.background ?? transparent()
-        let gradient = s.gradient
-        let bct = fade_opt(s.border_color_top, a)
-        let bcr = fade_opt(s.border_color_right, a)
-        let bcb = fade_opt(s.border_color_bottom, a)
-        let bcl = fade_opt(s.border_color_left, a)
-        let has_side_bc = isset(bct) || isset(bcr) || isset(bcb) || isset(bcl)
-        if isset(gradient) {
-            this.scene.add(.{
-                kind: .quad, bounds: b, color: gradient.from.fade(a), color2: gradient.to.fade(a),
-                gradient: true, gradient_kind: gradient.kind, gradient_stops: gradient.stops, angle: gradient.angle,
-                border: s.border_widths, border_color: s.border_tint.fade(a),
-                border_color_top: bct, border_color_right: bcr, border_color_bottom: bcb, border_color_left: bcl,
-                border_style: s.border_style, corners: corners, rotate_deg: s.rotate_deg
-            })
-        } else if !bg.is_transparent() || (!s.border_widths.is_zero() && (!s.border_tint.is_transparent() || has_side_bc)) {
-            this.scene.add(.{
-                kind: .quad, bounds: b, color: bg.fade(a),
-                border: s.border_widths, border_color: s.border_tint.fade(a),
-                border_color_top: bct, border_color_right: bcr, border_color_bottom: bcb, border_color_left: bcl,
-                border_style: s.border_style, corners: corners, rotate_deg: s.rotate_deg
-            })
+        if self_visible {
+            if s.blur_radius > 0 {
+                this.scene.add(.{ kind: .blur, bounds: b, width: s.blur_radius, corners: corners })
+            }
+            let shadow = s.box_shadow
+            if isset(shadow) {
+                let sb = Bounds{ x: b.x + shadow.x - shadow.spread, y: b.y + shadow.y - shadow.spread, w: b.w + shadow.spread * 2, h: b.h + shadow.spread * 2 }
+                this.scene.add(.{ kind: .shadow, bounds: sb, color: shadow.color.fade(a), width: shadow.blur, corners: corners.grow(shadow.spread) })
+            }
+            let bg = s.background ?? transparent()
+            let gradient = s.gradient
+            let bct = fade_opt(s.border_color_top, a)
+            let bcr = fade_opt(s.border_color_right, a)
+            let bcb = fade_opt(s.border_color_bottom, a)
+            let bcl = fade_opt(s.border_color_left, a)
+            let has_side_bc = isset(bct) || isset(bcr) || isset(bcb) || isset(bcl)
+            if isset(gradient) {
+                this.scene.add(.{
+                    kind: .quad, bounds: b, color: gradient.from.fade(a), color2: gradient.to.fade(a),
+                    gradient: true, gradient_kind: gradient.kind, gradient_stops: gradient.stops, angle: gradient.angle,
+                    border: s.border_widths, border_color: s.border_tint.fade(a),
+                    border_color_top: bct, border_color_right: bcr, border_color_bottom: bcb, border_color_left: bcl,
+                    border_style: s.border_style, corners: corners, rotate_deg: s.rotate_deg
+                })
+            } else if !bg.is_transparent() || (!s.border_widths.is_zero() && (!s.border_tint.is_transparent() || has_side_bc)) {
+                this.scene.add(.{
+                    kind: .quad, bounds: b, color: bg.fade(a),
+                    border: s.border_widths, border_color: s.border_tint.fade(a),
+                    border_color_top: bct, border_color_right: bcr, border_color_bottom: bcb, border_color_left: bcl,
+                    border_style: s.border_style, corners: corners, rotate_deg: s.rotate_deg
+                })
+            }
         }
         let inner = b.inset(scroll_inner_edges(s))
         if n.kind == .text {
@@ -753,7 +800,6 @@ struct ColorTransition {
             }
             return
         }
-        let clips = s.overflow_x != .visible || s.overflow_y != .visible
         if clips : this.push_clip(b.inset(s.border_widths))
         let has_z = false
         each n.child_nodes as child {
@@ -903,6 +949,9 @@ struct ColorTransition {
         this.mouse_x = x
         this.mouse_y = y
         let changed = this.update_hover()
+        if this.tooltip_key != 0 && this.tooltip_placement == .auto && !isset(this.pressed_button) && this.time >= this.tooltip_since + TOOLTIP_DELAY {
+            changed = true
+        }
         if this.move_drag(x, y) : return true
         if this.move_text_selection(x, y) : return true
         if this.bar_drag_key != 0 {
@@ -1113,7 +1162,7 @@ struct ColorTransition {
                 }
             }
             if scroll_by(n, e.dx, e.dy) {
-                this.scroll_state.set(n.key, .{ x: n.scroll_x, y: n.scroll_y })
+                this.set_scroll_state(n.key, .{ x: n.scroll_x, y: n.scroll_y })
                 return
             }
             n = n.parent
@@ -1158,7 +1207,7 @@ struct ColorTransition {
         }
         if key == .tab : this.focus_next(!modifiers.shift)
         if key == .escape : this.dismiss()
-        if key == .f12 : this.toggle_inspector()
+        if key == .f12 && this.allow_inspector : this.toggle_inspector()
     }
 
     + fn key_up(key: Key, modifiers: Modifiers (.{})) {
@@ -1253,16 +1302,17 @@ struct ColorTransition {
     fn drag_scrollbar(n: Div, x: f32, y: f32) {
         let inner = n.bounds.inset(n.style.border_widths)
         let thumb = scroll_thumb(n, this.bar_drag_vertical) ?! return
+        let content_box = n.bounds.inset(scroll_inner_edges(n.style))
         if this.bar_drag_vertical {
             let range = inner.h - thumb.h
-            let max = n.content_h - n.bounds.inset(n.style.padding.add(n.style.border_widths)).h
+            let max = (n.content_h - content_box.h).max(0)
             if range > 0 : n.scroll_y = clamp32((y - this.bar_drag_offset - inner.y) / range * max, 0, max)
         } else {
             let range = inner.w - thumb.w
-            let max = n.content_w - n.bounds.inset(n.style.padding.add(n.style.border_widths)).w
+            let max = (n.content_w - content_box.w).max(0)
             if range > 0 : n.scroll_x = clamp32((x - this.bar_drag_offset - inner.x) / range * max, 0, max)
         }
-        this.scroll_state.set(n.key, .{ x: n.scroll_x, y: n.scroll_y })
+        this.set_scroll_state(n.key, .{ x: n.scroll_x, y: n.scroll_y })
     }
 
     // ---- Simulated input for tests ----
@@ -1417,7 +1467,12 @@ struct ColorTransition {
 /// `type_text` and the others simulate input. Text is measured as if every character were half
 /// the font size wide.
 + fn headless(root: Render, width: f32 (800), height: f32 (600), theme: Theme (Theme.dark())) Window {
-    let win = Window.new(root, width, height, HeadlessPlatform{}, theme)
+    let hp = HeadlessPlatform{}
+    let win = Window.new(root, width, height, hp, theme)
+    win.on_invalidate_image = fn(path: String) {
+        if path.length == 0 : hp.images.clear()
+        else : hp.images.remove(path)
+    }
     win.draw()
     return win
 }

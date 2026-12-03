@@ -231,7 +231,43 @@ fn is_md_ordered(s: String) bool {
 }
 
 fn is_md_table_sep(s: String) bool {
-    return s.contains("-") && s.contains("|")
+    if !s.contains("-") || !s.contains("|") : return false
+    let i: uint = 0
+    while i < s.length {
+        let b = s[i]
+        if b != '|' && b != '-' && b != ':' && b != ' ' && b != '\t' : return false
+        i++
+    }
+    let cells = split_md_table_row(s)
+    if cells.length == 0 : return false
+    let has_dash_cell = false
+    each cells as c {
+        if c.length == 0 : return false
+        let dashes: uint = 0
+        let j: uint = 0
+        while j < c.length {
+            let b = c[j]
+            if b == '-' : dashes++
+            else if b == ':' && (j == 0 || j + 1 == c.length) : {}
+            else : return false
+            j++
+        }
+        if dashes == 0 : return false
+        has_dash_cell = true
+    }
+    return has_dash_cell
+}
+
+fn is_safe_markdown_url(url: String) bool {
+    let u = url.trim()
+    if u.length == 0 : return false
+    let i: uint = 0
+    while i < u.length {
+        if u[i] < 0x20 : return false
+        i++
+    }
+    let low = u.lower()
+    return low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")
 }
 
 fn split_md_table_row(s: String) Array[String] {
@@ -278,7 +314,7 @@ fn parse_md_inline(text: String, on_link: ?fn(String)()) Array[TextSpan] {
                     let url = text.range(rb + 2, rp - rb - 2)
                     spans.append(TextSpan.link(label, fn() {
                         if isset(on_link) : on_link(url)
-                        else : open_url(url)
+                        else if is_safe_markdown_url(url) : open_url(url)
                     }))
                     i = rp + 1
                     continue
@@ -343,6 +379,10 @@ fn md_code_block(win: Window, code_lines: Array[String], lang: String) Div {
     return box
 }
 
+fn is_code_ident_start(ch: u8) bool {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
 fn highlight_code_line(win: Window, line: String) Div {
     let t = win.theme
     let row = div().flex().whitespace_nowrap().text_sm()
@@ -375,17 +415,31 @@ fn highlight_code_line(win: Window, line: String) Div {
             continue
         }
         // Identifier / keyword
-        if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' {
+        if is_code_ident_start(ch) {
             let start = i
-            while i < line.length && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z') || (line[i] >= '0' && line[i] <= '9') || line[i] == '_') : i++
+            while i < line.length && (is_code_ident_start(line[i]) || (line[i] >= '0' && line[i] <= '9')) : i++
             let word = line.range(start, i - start)
             let is_kw = word == "fn" || word == "let" || word == "return" || word == "if" || word == "else" || word == "while" || word == "for" || word == "each" || word == "class" || word == "struct" || word == "enum" || word == "use" || word == "pub" || word == "const" || word == "import" || word == "def" || word == "function" || word == "true" || word == "false" || word == "null"
             row.child(div().text_color(is_kw ? t.accent : t.text).when(is_kw, fn(d) { d.font_semibold() }).child(word))
             continue
         }
+        // Group consecutive plain punctuation, spaces, and valid UTF-8 non-ASCII sequences into one Div
         let start = i
-        i++
-        row.child(div().text_color(t.text).child(line.range(start, 1)))
+        while i < line.length {
+            let b = line[i]
+            if b >= 0x80 {
+                // Consume entire UTF-8 codepoint sequence so multi-byte characters are never split
+                i++
+                while i < line.length && (line[i] & 0xC0) == 0x80 : i++
+                continue
+            }
+            if (b == '/' && i + 1 < line.length && line[i + 1] == '/') || b == '#' || b == '"' || b == '\'' || (b >= '0' && b <= '9') || is_code_ident_start(b) {
+                break
+            }
+            i++
+        }
+        if i == start : i++
+        row.child(div().text_color(t.text).child(line.range(start, i - start)))
     }
     return row
 }

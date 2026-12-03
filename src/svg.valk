@@ -1,10 +1,62 @@
 use valk.fs
+use valk.math
 
 // Lightweight pure-Valk SVG parser and vector renderer.
-// Supports viewBox, rect, circle, ellipse, line, polyline, polygon, and path
-// (M/m, L/l, H/h, V/v, C/c, Q/q, Z/z) with currentColor tinting, fill, stroke, and stroke-width.
+// Supports viewBox, <g> attribute inheritance, affine transforms (translate/scale/rotate/skew/matrix),
+// <defs>/<clipPath> skipping, XML comments, rect, circle, ellipse, line, polyline, polygon,
+// ear-clipping concave fills, and full SVG path commands (M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z).
 
 enum SvgShapeKind { rect, circle, ellipse, line, polyline, polygon, path }
+
+struct SvgMatrix {
+    a: f32 (1)
+    b: f32 (0)
+    c: f32 (0)
+    d: f32 (1)
+    e: f32 (0)
+    f: f32 (0)
+
+    static fn identity() SvgMatrix { return .{} }
+
+    fn is_identity() bool {
+        return this.a == 1 && this.b == 0 && this.c == 0 && this.d == 1 && this.e == 0 && this.f == 0
+    }
+
+    fn is_axis_aligned_uniform() bool {
+        return this.b == 0 && this.c == 0 && this.a > 0 && (this.a - this.d).abs() < 0.0001
+    }
+
+    fn mul(o: SvgMatrix) SvgMatrix {
+        return .{
+            a: this.a * o.a + this.c * o.b
+            b: this.b * o.a + this.d * o.b
+            c: this.a * o.c + this.c * o.d
+            d: this.b * o.c + this.d * o.d
+            e: this.a * o.e + this.c * o.f + this.e
+            f: this.b * o.e + this.d * o.f + this.f
+        }
+    }
+
+    fn apply(x: f32, y: f32) Point {
+        return .{ x: this.a * x + this.c * y + this.e, y: this.b * x + this.d * y + this.f }
+    }
+
+    fn scale_factor() f32 {
+        let sx = math.sqrt((this.a * this.a + this.b * this.b).to(f64)).to(f32)
+        let sy = math.sqrt((this.c * this.c + this.d * this.d).to(f64)).to(f32)
+        return (sx + sy) * 0.5
+    }
+}
+
+struct SvgState {
+    fill: ?Color (null)
+    fill_current: bool (false)
+    fill_none: bool (false)
+    stroke: ?Color (null)
+    stroke_current: bool (false)
+    stroke_width: f32 (0)
+    matrix: SvgMatrix (.{})
+}
 
 struct SvgShape {
     kind: SvgShapeKind
@@ -24,6 +76,7 @@ struct SvgShape {
     stroke: ?Color (null)
     stroke_current: bool (false)
     stroke_width: f32 (0)
+    matrix: SvgMatrix (.{})
 }
 
 class SvgDoc {
@@ -35,12 +88,33 @@ class SvgDoc {
 }
 
 global svg_cache: Map[SvgDoc] (.{})
+global svg_file_cache: Map[SvgDoc] (.{})
 
-/// Renders an SVG file as a crisp, tintable vector element. Uses `currentColor` (the inherited
-/// text color) whenever a shape uses `currentColor` or leaves fill/stroke unset.
+/// Clears cached SVG documents for `path` (or all cached SVGs when `path` is empty).
++ fn invalidate_svg_cache(path: String ("")) {
+    if path.length == 0 {
+        svg_file_cache.clear()
+        svg_cache.clear()
+    } else {
+        svg_file_cache.remove(path)
+    }
+}
+
+/// Renders an SVG file as a crisp, tintable vector element, caching parsed documents by path.
+/// Uses `currentColor` (the inherited text color) whenever a shape uses `currentColor` or leaves
+/// fill/stroke unset.
 + fn svg(path: String, size: f32 (0)) Div {
-    let data = fs.read(path) !? ""
-    return svg_bytes(data, size)
+    let cached = svg_file_cache.get(path) !? null
+    let doc: SvgDoc = SvgDoc{}
+    if isset(cached) {
+        doc = cached
+    } else {
+        let data = fs.read(path) !? ""
+        doc = parse_svg(data)
+        if svg_file_cache.length >= 256 : svg_file_cache.clear()
+        svg_file_cache.set(path, doc)
+    }
+    return svg_doc_div(doc, size)
 }
 
 /// Renders SVG XML bytes (for example from `#embed`) as a crisp, tintable vector element.
@@ -49,9 +123,44 @@ global svg_cache: Map[SvgDoc] (.{})
     let cached = svg_cache.get(key) !? null
     let doc = isset(cached) ? cached : parse_svg(data)
     if !isset(cached) {
-        if svg_cache.length > 256 : svg_cache.clear()
+        if svg_cache.length >= 256 : svg_cache.clear()
         svg_cache.set(key, doc)
     }
+    return svg_doc_div(doc, size)
+}
+
+/// Zero-copy slice variant of `svg_bytes`: hashes and caches SVG XML from `local &[u8]`
+/// without copying the byte buffer on cache hits.
++ fn svg_bytes_view(data: local &[u8], size: f32 (0)) Div {
+    let h = fnv1a_bytes(data)
+    let key = "svgv:%{h}:%{data.length}"
+    let cached = svg_cache.get(key) !? null
+    let doc = isset(cached) ? cached : parse_svg(slice_to_string(data))
+    if !isset(cached) {
+        if svg_cache.length >= 256 : svg_cache.clear()
+        svg_cache.set(key, doc)
+    }
+    return svg_doc_div(doc, size)
+}
+
+fn fnv1a_bytes(data: local &[u8]) u64 {
+    let h: u64 = 14695981039346656037
+    let i: uint = 0
+    while i < data.length {
+        h = (h ^ data[i].to(u64)) * 1099511628211
+        i++
+    }
+    return h
+}
+
+fn slice_to_string(data: local &[u8]) String {
+    if data.length == 0 : return ""
+    let buf = ByteBuffer.new(data.length)
+    buf.write(data)
+    return buf.to_string()
+}
+
+fn svg_doc_div(doc: SvgDoc, size: f32) Div {
     let d = canvas(fn(p, b) { draw_svg(p, doc, b, p.color) }).flex_shrink_0()
     if size > 0 {
         d.size(size)
@@ -69,42 +178,68 @@ fn draw_svg(p: Painter, doc: SvgDoc, b: Bounds, current: Color) {
     each doc.shapes as sh {
         let fill: ?Color = sh.fill_none ? null : (sh.fill_current ? current : sh.fill)
         let stroke: ?Color = sh.stroke_current ? current : sh.stroke
-        let sw = (sh.stroke_width > 0 ? sh.stroke_width : (isset(stroke) ? 1.5 : 0)) * s
+        let m = sh.matrix
+        let m_scale = m.is_identity() ? 1.0 : m.scale_factor()
+        let sw = (sh.stroke_width > 0 ? sh.stroke_width : (isset(stroke) ? 1.5 : 0)) * s * m_scale
+        let simple_xform = m.is_axis_aligned_uniform()
         match sh.kind {
             .rect => {
-                let rb = Bounds{ x: ox + sh.x * s, y: oy + sh.y * s, w: sh.w * s, h: sh.h * s }
-                let r = sh.rx * s
-                if isset(fill) : p.fill(rb, fill, r)
-                if isset(stroke) && sw > 0 : p.stroke(rb, stroke, sw, r)
+                if simple_xform {
+                    let pt = m.apply(sh.x, sh.y)
+                    let ms = m.a * s
+                    let rb = Bounds{ x: ox + pt.x * s, y: oy + pt.y * s, w: sh.w * ms, h: sh.h * ms }
+                    let r = sh.rx * ms
+                    if isset(fill) : p.fill(rb, fill, r)
+                    if isset(stroke) && sw > 0 : p.stroke(rb, stroke, sw, r)
+                } else {
+                    let pts = Array[Point]{
+                        svg_map_pt(m, sh.x, sh.y, ox, oy, s),
+                        svg_map_pt(m, sh.x + sh.w, sh.y, ox, oy, s),
+                        svg_map_pt(m, sh.x + sh.w, sh.y + sh.h, ox, oy, s),
+                        svg_map_pt(m, sh.x, sh.y + sh.h, ox, oy, s),
+                        svg_map_pt(m, sh.x, sh.y, ox, oy, s),
+                    }
+                    if isset(fill) : fill_polygon(p, pts, fill)
+                    if isset(stroke) && sw > 0 : p.polyline(pts, stroke, sw)
+                }
             }
             .circle => {
-                let cx = ox + sh.x * s
-                let cy = oy + sh.y * s
-                let r = sh.rx * s
-                if isset(fill) : p.circle(cx, cy, r, fill)
-                if isset(stroke) && sw > 0 : p.ring(cx, cy, r, stroke, sw)
+                if simple_xform {
+                    let pt = m.apply(sh.x, sh.y)
+                    let cx = ox + pt.x * s
+                    let cy = oy + pt.y * s
+                    let r = sh.rx * m.a * s
+                    if isset(fill) : p.circle(cx, cy, r, fill)
+                    if isset(stroke) && sw > 0 : p.ring(cx, cy, r, stroke, sw)
+                } else {
+                    let pts = Array[Point]{}
+                    each 0 .. 25 as i {
+                        let a = i.to(f32) * 6.2831853 / 24.0
+                        pts.append(svg_map_pt(m, sh.x + cos32(a) * sh.rx, sh.y + sin32(a) * sh.rx, ox, oy, s))
+                    }
+                    if isset(fill) : fill_polygon(p, pts, fill)
+                    if isset(stroke) && sw > 0 : p.polyline(pts, stroke, sw)
+                }
             }
             .ellipse => {
-                let cx = ox + sh.x * s
-                let cy = oy + sh.y * s
-                let rx = sh.rx * s
-                let ry = sh.ry * s
                 let pts = Array[Point]{}
                 each 0 .. 25 as i {
                     let a = i.to(f32) * 6.2831853 / 24.0
-                    pts.append(.{ x: cx + cos32(a) * rx, y: cy + sin32(a) * ry })
+                    pts.append(svg_map_pt(m, sh.x + cos32(a) * sh.rx, sh.y + sin32(a) * sh.ry, ox, oy, s))
                 }
                 if isset(fill) : fill_polygon(p, pts, fill)
                 if isset(stroke) && sw > 0 : p.polyline(pts, stroke, sw)
             }
             .line => {
                 if isset(stroke) && sw > 0 {
-                    p.line(ox + sh.x * s, oy + sh.y * s, ox + sh.x2 * s, oy + sh.y2 * s, stroke, sw)
+                    let p0 = svg_map_pt(m, sh.x, sh.y, ox, oy, s)
+                    let p1 = svg_map_pt(m, sh.x2, sh.y2, ox, oy, s)
+                    p.line(p0.x, p0.y, p1.x, p1.y, stroke, sw)
                 }
             }
             .polyline, .polygon => {
                 let pts = Array[Point]{}
-                each sh.points as pt : pts.append(.{ x: ox + pt.x * s, y: oy + pt.y * s })
+                each sh.points as pt : pts.append(svg_map_pt(m, pt.x, pt.y, ox, oy, s))
                 if sh.kind == .polygon && pts.length > 2 {
                     let first = pts.get(0) !!
                     pts.append(first)
@@ -113,7 +248,7 @@ fn draw_svg(p: Painter, doc: SvgDoc, b: Bounds, current: Color) {
                 if isset(stroke) && sw > 0 && pts.length >= 2 : p.polyline(pts, stroke, sw)
             }
             .path => {
-                let subpaths = flatten_svg_path(sh.d, ox, oy, s)
+                let subpaths = flatten_svg_path(sh.d, m, ox, oy, s)
                 each subpaths as pts {
                     if pts.length < 2 : continue
                     if isset(fill) && pts.length >= 3 : fill_polygon(p, pts, fill)
@@ -124,42 +259,180 @@ fn draw_svg(p: Painter, doc: SvgDoc, b: Bounds, current: Color) {
     }
 }
 
+fn svg_map_pt(m: SvgMatrix, x: f32, y: f32, ox: f32, oy: f32, s: f32) Point {
+    let pt = m.apply(x, y)
+    return .{ x: ox + pt.x * s, y: oy + pt.y * s }
+}
+
+/// Triangulates a simple polygon (convex or concave) using ear clipping and emits filled triangles.
 fn fill_polygon(p: Painter, pts: Array[Point], color: Color) {
     if pts.length < 3 : return
-    let a = pts.get(0) !!
-    let i: uint = 1
-    while i + 1 < pts.length {
-        let b = pts.get(i) !!
-        let c = pts.get(i + 1) !!
-        p.triangle(a, b, c, color)
-        i++
+    // Deduplicate consecutive identical points and drop closing vertex if equal to start
+    let poly = Array[Point]{}
+    each pts as pt {
+        if poly.length > 0 {
+            let prev = poly.last() !!
+            if (pt.x - prev.x).abs() < 0.001 && (pt.y - prev.y).abs() < 0.001 : continue
+        }
+        poly.append(pt)
     }
+    if poly.length >= 2 {
+        let first = poly.get(0) !!
+        let last = poly.last() !!
+        if (first.x - last.x).abs() < 0.001 && (first.y - last.y).abs() < 0.001 {
+            poly.pop_last() _
+        }
+    }
+    if poly.length < 3 : return
+    if poly.length == 3 {
+        p.triangle(poly.get(0) !!, poly.get(1) !!, poly.get(2) !!, color)
+        return
+    }
+    // Compute signed area; normalize to CCW (area > 0 in screen coords where Y goes down -> cross > 0)
+    let area2: f32 = 0
+    each 0 .. poly.length as i {
+        let a = poly.get(i) !!
+        let b = poly.get((i + 1) % poly.length) !!
+        area2 += (a.x * b.y - b.x * a.y)
+    }
+    if area2.abs() < 0.0001 : return
+    let idx = Array[uint]{}
+    if area2 > 0 {
+        each 0 .. poly.length as i : idx.append(i)
+    } else {
+        let i = poly.length
+        while i > 0 {
+            i--
+            idx.append(i)
+        }
+    }
+    let guard: uint = idx.length * idx.length + 16
+    let iters: uint = 0
+    while idx.length > 3 && iters < guard {
+        iters++
+        let clipped = false
+        let n = idx.length
+        let k: uint = 0
+        while k < n {
+            let pi = idx.get((k + n - 1) % n) !!
+            let ci = idx.get(k) !!
+            let ni = idx.get((k + 1) % n) !!
+            let a = poly.get(pi) !!
+            let b = poly.get(ci) !!
+            let c = poly.get(ni) !!
+            if cross2d(a, b, c) > 0.0001 {
+                let contains = false
+                let j: uint = 0
+                while j < n {
+                    let vi = idx.get(j) !!
+                    if vi != pi && vi != ci && vi != ni {
+                        if pt_in_tri(poly.get(vi) !!, a, b, c) {
+                            contains = true
+                            break
+                        }
+                    }
+                    j++
+                }
+                if !contains {
+                    p.triangle(a, b, c, color)
+                    idx.remove(k)
+                    clipped = true
+                    break
+                }
+            }
+            k++
+        }
+        if !clipped {
+            // Degenerate / self-intersecting fallback: clip the sharpest convex vertex or first ear
+            let a = poly.get(idx.get(0) !!) !!
+            let b = poly.get(idx.get(1) !!) !!
+            let c = poly.get(idx.get(2) !!) !!
+            p.triangle(a, b, c, color)
+            idx.remove(1)
+        }
+    }
+    if idx.length == 3 {
+        p.triangle(poly.get(idx.get(0) !!) !!, poly.get(idx.get(1) !!) !!, poly.get(idx.get(2) !!) !!, color)
+    }
+}
+
+fn cross2d(a: Point, b: Point, c: Point) f32 {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn pt_in_tri(pt: Point, a: Point, b: Point, c: Point) bool {
+    let d1 = cross2d(a, b, pt)
+    let d2 = cross2d(b, c, pt)
+    let d3 = cross2d(c, a, pt)
+    return d1 >= -0.0001 && d2 >= -0.0001 && d3 >= -0.0001
+}
+
+fn is_non_render_svg_container(name: String) bool {
+    return name == "defs" || name == "clippath" || name == "mask" || name == "symbol" || name == "style" || name == "title" || name == "desc" || name == "metadata"
 }
 
 fn parse_svg(data: String) SvgDoc {
     let doc = SvgDoc{}
-    let root_fill: ?Color = null
-    let root_fill_cur = false
-    let root_fill_none = false
-    let root_stroke: ?Color = null
-    let root_stroke_cur = false
-    let root_sw: f32 = 0
+    let state_stack = Array[SvgState]{ SvgState{} }
+    let skip_depth: int = 0
 
     let i: uint = 0
     while i < data.length {
         if data[i] != '<' { i++; continue }
+        // Skip XML comments <!-- ... --> (may contain '>' inside)
+        if i + 3 < data.length && data[i + 1] == '!' && data[i + 2] == '-' && data[i + 3] == '-' {
+            let close = find_svg_substr(data, "-->", i + 4)
+            i = close < data.length ? close + 3 : data.length
+            continue
+        }
+        // Skip CDATA <![CDATA[ ... ]]>
+        if i + 8 < data.length && data.range(i, 9) == "<![CDATA[" {
+            let close = find_svg_substr(data, "]]>", i + 9)
+            i = close < data.length ? close + 3 : data.length
+            continue
+        }
+        // Scan to '>' respecting quoted attribute values
         let end = i + 1
-        while end < data.length && data[end] != '>' : end++
+        let quote: u8 = 0
+        while end < data.length {
+            let ch = data[end]
+            if quote != 0 {
+                if ch == quote : quote = 0
+            } else {
+                if ch == '"' || ch == '\'' : quote = ch
+                else if ch == '>' : break
+            }
+            end++
+        }
         if end >= data.length : break
-        let tag = data.range(i + 1, end - i - 1).trim()
+        let raw_tag = data.range(i + 1, end - i - 1).trim()
         i = end + 1
-        if tag.length == 0 || tag.starts_with("/") || tag.starts_with("!") || tag.starts_with("?") : continue
-        if tag.ends_with("/") : tag = tag.range(0, tag.length - 1).trim()
+        if raw_tag.length == 0 || raw_tag.starts_with("!") || raw_tag.starts_with("?") : continue
 
+        if raw_tag.starts_with("/") {
+            let close_name = raw_tag.range(1, raw_tag.length - 1).trim().lower()
+            if is_non_render_svg_container(close_name) {
+                if skip_depth > 0 : skip_depth--
+            } else if close_name == "g" && skip_depth == 0 {
+                if state_stack.length > 1 : state_stack.pop_last() _
+            }
+            continue
+        }
+
+        let self_closing = raw_tag.ends_with("/")
+        let tag = self_closing ? raw_tag.range(0, raw_tag.length - 1).trim() : raw_tag
         let sp: uint = 0
         while sp < tag.length && tag[sp] != ' ' && tag[sp] != '\t' && tag[sp] != '\n' && tag[sp] != '\r' : sp++
         let name = tag.range(0, sp).lower()
+
+        if is_non_render_svg_container(name) {
+            if !self_closing : skip_depth++
+            continue
+        }
+        if skip_depth > 0 : continue
+
         let attrs = parse_xml_attrs(tag.range(sp, tag.length - sp))
+        let cur = state_stack.last() !!
 
         if name == "svg" {
             let vb = attrs.get("viewbox") !? ""
@@ -177,20 +450,28 @@ fn parse_svg(data: String) SvgDoc {
                 if w > 0 : doc.vb_w = w
                 if h > 0 : doc.vb_h = h
             }
-            let rf = attrs.get("fill") !? ""
-            if rf == "none" : root_fill_none = true
-            else if rf == "currentColor" || rf == "currentcolor" : root_fill_cur = true
-            else if rf.length > 0 : root_fill = parse_svg_color(rf)
-            let rs = attrs.get("stroke") !? ""
-            if rs == "currentColor" || rs == "currentcolor" : root_stroke_cur = true
-            else if rs.length > 0 && rs != "none" : root_stroke = parse_svg_color(rs)
-            let rsw = parse_svg_len(attrs.get("stroke-width") !? "")
-            if rsw > 0 : root_sw = rsw
+            let updated = apply_svg_state_attrs(cur, attrs)
+            state_stack.set(state_stack.length - 1, updated) _
             continue
         }
 
-        let sh = SvgShape{ kind: .rect, fill: root_fill, fill_current: root_fill_cur, fill_none: root_fill_none, stroke: root_stroke, stroke_current: root_stroke_cur, stroke_width: root_sw }
-        apply_svg_paint_attrs(sh, attrs)
+        if name == "g" {
+            if !self_closing {
+                state_stack.append(apply_svg_state_attrs(cur, attrs))
+            }
+            continue
+        }
+
+        let st = apply_svg_state_attrs(cur, attrs)
+        let sh = SvgShape{
+            kind: .rect,
+            fill: st.fill, fill_current: st.fill_current, fill_none: st.fill_none,
+            stroke: st.stroke, stroke_current: st.stroke_current, stroke_width: st.stroke_width,
+            matrix: st.matrix
+        }
+        if !sh.fill_none && !isset(sh.fill) && !sh.fill_current && !isset(sh.stroke) && !sh.stroke_current {
+            sh.fill_current = true
+        }
 
         if name == "rect" {
             sh.kind = .rect
@@ -239,32 +520,111 @@ fn parse_svg(data: String) SvgDoc {
     return doc
 }
 
-fn apply_svg_paint_attrs(sh: SvgShape, attrs: Map[String]) {
+fn find_svg_substr(hay: String, needle: String, start: uint) uint {
+    if needle.length == 0 || start + needle.length > hay.length : return hay.length
+    let i = start
+    let limit = hay.length - needle.length
+    while i <= limit {
+        let ok = true
+        let j: uint = 0
+        while j < needle.length {
+            if hay[i + j] != needle[j] { ok = false; break }
+            j++
+        }
+        if ok : return i
+        i++
+    }
+    return hay.length
+}
+
+fn apply_svg_state_attrs(base: SvgState, attrs: Map[String]) SvgState {
+    let st = base
     let f = attrs.get("fill") !? ""
     if f.length > 0 {
-        if f == "none" {
-            sh.fill_none = true; sh.fill = null; sh.fill_current = false
-        } else if f == "currentColor" || f == "currentcolor" {
-            sh.fill_none = false; sh.fill_current = true
+        let fl = f.trim().lower()
+        if fl == "none" {
+            st.fill_none = true; st.fill = null; st.fill_current = false
+        } else if fl == "currentcolor" {
+            st.fill_none = false; st.fill_current = true
         } else {
-            sh.fill_none = false; sh.fill_current = false; sh.fill = parse_svg_color(f)
+            st.fill_none = false; st.fill_current = false; st.fill = parse_svg_color(fl)
         }
     }
-    let st = attrs.get("stroke") !? ""
-    if st.length > 0 {
-        if st == "none" {
-            sh.stroke = null; sh.stroke_current = false
-        } else if st == "currentColor" || st == "currentcolor" {
-            sh.stroke_current = true
+    let st_attr = attrs.get("stroke") !? ""
+    if st_attr.length > 0 {
+        let sl = st_attr.trim().lower()
+        if sl == "none" {
+            st.stroke = null; st.stroke_current = false
+        } else if sl == "currentcolor" {
+            st.stroke_current = true
         } else {
-            sh.stroke_current = false; sh.stroke = parse_svg_color(st)
+            st.stroke_current = false; st.stroke = parse_svg_color(sl)
         }
     }
     let sw = parse_svg_len(attrs.get("stroke-width") !? "")
-    if sw > 0 : sh.stroke_width = sw
-    if !sh.fill_none && !isset(sh.fill) && !sh.fill_current && !isset(sh.stroke) && !sh.stroke_current {
-        sh.fill_current = true
+    if sw > 0 : st.stroke_width = sw
+    let xf = attrs.get("transform") !? ""
+    if xf.length > 0 {
+        st.matrix = st.matrix.mul(parse_svg_transform(xf))
     }
+    return st
+}
+
+fn parse_svg_transform(s: String) SvgMatrix {
+    let mat = SvgMatrix.identity()
+    let i: uint = 0
+    while i < s.length {
+        while i < s.length && (s[i] == ' ' || s[i] == ',' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') : i++
+        let ns = i
+        while i < s.length && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z')) : i++
+        if i == ns { i++; continue }
+        let fn_name = s.range(ns, i - ns).lower()
+        while i < s.length && s[i] != '(' : i++
+        if i >= s.length : break
+        i++
+        let as_idx = i
+        while i < s.length && s[i] != ')' : i++
+        let args = parse_svg_numbers(s.range(as_idx, i - as_idx))
+        if i < s.length : i++
+        let cur = SvgMatrix.identity()
+        if fn_name == "translate" && args.length >= 1 {
+            cur = .{ e: args.get(0) !? 0, f: args.length >= 2 ? (args.get(1) !? 0) : 0 }
+        } else if fn_name == "scale" && args.length >= 1 {
+            let sx = args.get(0) !? 1
+            let sy = args.length >= 2 ? (args.get(1) !? sx) : sx
+            cur = .{ a: sx, d: sy }
+        } else if fn_name == "rotate" && args.length >= 1 {
+            let rad = (args.get(0) !? 0) * 0.0174532925
+            let c = cos32(rad)
+            let sn = sin32(rad)
+            if args.length >= 3 {
+                let cx = args.get(1) !? 0
+                let cy = args.get(2) !? 0
+                let t1 = SvgMatrix{ e: cx, f: cy }
+                let rot = SvgMatrix{ a: c, b: sn, c: -sn, d: c }
+                let t2 = SvgMatrix{ e: -cx, f: -cy }
+                cur = t1.mul(rot).mul(t2)
+            } else {
+                cur = .{ a: c, b: sn, c: -sn, d: c }
+            }
+        } else if fn_name == "skewx" && args.length >= 1 {
+            let rad = (args.get(0) !? 0) * 0.0174532925
+            let t = sin32(rad) / cos32(rad).max(0.0001)
+            cur = .{ c: t }
+        } else if fn_name == "skewy" && args.length >= 1 {
+            let rad = (args.get(0) !? 0) * 0.0174532925
+            let t = sin32(rad) / cos32(rad).max(0.0001)
+            cur = .{ b: t }
+        } else if fn_name == "matrix" && args.length >= 6 {
+            cur = .{
+                a: args.get(0) !? 1, b: args.get(1) !? 0,
+                c: args.get(2) !? 0, d: args.get(3) !? 1,
+                e: args.get(4) !? 0, f: args.get(5) !? 0
+            }
+        }
+        mat = mat.mul(cur)
+    }
+    return mat
 }
 
 fn parse_xml_attrs(s: String) Map[String] {
@@ -333,23 +693,42 @@ fn parse_hex_digit(ch: u8) u32 {
     return 0
 }
 
+fn scan_svg_number(s: String, start: uint) uint {
+    let i = start
+    if i < s.length && (s[i] == '-' || s[i] == '+') : i++
+    let has_dot = false
+    let has_digits = false
+    while i < s.length {
+        let ch = s[i]
+        if ch >= '0' && ch <= '9' { has_digits = true; i++; continue }
+        if ch == '.' && !has_dot { has_dot = true; i++; continue }
+        break
+    }
+    if has_digits && i < s.length && (s[i] == 'e' || s[i] == 'E') {
+        let exp_start = i
+        i++
+        if i < s.length && (s[i] == '+' || s[i] == '-') : i++
+        let exp_digits = false
+        while i < s.length && s[i] >= '0' && s[i] <= '9' {
+            exp_digits = true
+            i++
+        }
+        if !exp_digits : i = exp_start
+    }
+    return i
+}
+
 fn parse_svg_numbers(s: String) Array[f32] {
     let out = Array[f32]{}
     let i: uint = 0
     while i < s.length {
         while i < s.length && !is_num_start(s[i]) : i++
         if i >= s.length : break
-        let start = i
-        if s[i] == '-' || s[i] == '+' : i++
-        let has_dot = false
-        while i < s.length {
-            let ch = s[i]
-            if ch >= '0' && ch <= '9' { i++; continue }
-            if ch == '.' && !has_dot { has_dot = true; i++; continue }
-            break
-        }
-        let val = s.range(start, i - start).to(f32) !? 0
-        out.append(val)
+        let end = scan_svg_number(s, i)
+        if end == i { i++; continue }
+        let val = s.range(i, end - i).to(f64) !? 0
+        out.append(val.to(f32))
+        i = end
     }
     return out
 }
@@ -374,23 +753,97 @@ class SvgPathReader {
         this.skip_sep()
         if this.i >= this.d.length || !is_num_start(this.d[this.i]) : return null
         let start = this.i
-        if this.d[this.i] == '-' || this.d[this.i] == '+' : this.i++
-        let dot = false
-        while this.i < this.d.length {
-            let ch = this.d[this.i]
-            if ch >= '0' && ch <= '9' { this.i++; continue }
-            if ch == '.' && !dot { dot = true; this.i++; continue }
-            break
-        }
-        return this.d.range(start, this.i - start).to(f32) !? 0
+        let end = scan_svg_number(this.d, start)
+        if end == start : return null
+        this.i = end
+        let v = this.d.range(start, end - start).to(f64) !? 0
+        return v.to(f32)
+    }
+
+    /// Reads an SVG arc flag (`0` or `1`), supporting compact unseparated syntax like `01`.
+    fn read_flag() ?i32 {
+        this.skip_sep()
+        if this.i >= this.d.length : return null
+        let ch = this.d[this.i]
+        if ch == '0' { this.i++; return 0 }
+        if ch == '1' { this.i++; return 1 }
+        return null
     }
 }
 
-fn flatten_svg_path(d: String, ox: f32, oy: f32, s: f32) Array[Array[Point]] {
+fn flatten_svg_arc(cur: Array[Point], x1: f32, y1: f32, rx_in: f32, ry_in: f32, phi_deg: f32, large_arc: i32, sweep: i32, x2: f32, y2: f32, m: SvgMatrix, ox: f32, oy: f32, s: f32) {
+    let rx = rx_in.abs()
+    let ry = ry_in.abs()
+    if rx < 0.0001 || ry < 0.0001 || ((x1 - x2).abs() < 0.0001 && (y1 - y2).abs() < 0.0001) {
+        cur.append(svg_map_pt(m, x2, y2, ox, oy, s))
+        return
+    }
+    let phi = phi_deg.to(f64) * 0.017453292519943295
+    let cos_phi = math.cos(phi)
+    let sin_phi = math.sin(phi)
+    let dx2 = (x1 - x2).to(f64) * 0.5
+    let dy2 = (y1 - y2).to(f64) * 0.5
+    let x1p = cos_phi * dx2 + sin_phi * dy2
+    let y1p = -sin_phi * dx2 + cos_phi * dy2
+
+    let rx64 = rx.to(f64)
+    let ry64 = ry.to(f64)
+    let lam = (x1p * x1p) / (rx64 * rx64) + (y1p * y1p) / (ry64 * ry64)
+    if lam > 1.0 {
+        let sq = math.sqrt(lam)
+        rx64 *= sq
+        ry64 *= sq
+    }
+    let rx2 = rx64 * rx64
+    let ry2 = ry64 * ry64
+    let x1p2 = x1p * x1p
+    let y1p2 = y1p * y1p
+    let num = (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2).max(0.0)
+    let den = (rx2 * y1p2 + ry2 * x1p2).max(1e-12)
+    let sign: f64 = (large_arc == sweep) ? -1.0 : 1.0
+    let coef = sign * math.sqrt(num / den)
+    let cxp = coef * (rx64 * y1p / ry64)
+    let cyp = coef * (-ry64 * x1p / rx64)
+
+    let cx = cos_phi * cxp - sin_phi * cyp + (x1 + x2).to(f64) * 0.5
+    let cy = sin_phi * cxp + cos_phi * cyp + (y1 + y2).to(f64) * 0.5
+
+    let ux = (x1p - cxp) / rx64
+    let uy = (y1p - cyp) / ry64
+    let vx = (-x1p - cxp) / rx64
+    let vy = (-y1p - cyp) / ry64
+    let theta1 = vec_angle(1.0, 0.0, ux, uy)
+    let dtheta = vec_angle(ux, uy, vx, vy)
+    let tau = 6.283185307179586
+    if sweep == 0 && dtheta > 0.0 : dtheta -= tau
+    if sweep == 1 && dtheta < 0.0 : dtheta += tau
+
+    let steps = (math.ceil(dtheta.abs() / (tau / 24.0))).to(uint).max(4).min(64)
+    each 1 .. steps as step {
+        let ang = theta1 + dtheta * (step.to(f64) / steps.to(f64))
+        let ca = math.cos(ang)
+        let sa = math.sin(ang)
+        let px = (cos_phi * rx64 * ca - sin_phi * ry64 * sa + cx).to(f32)
+        let py = (sin_phi * rx64 * ca + cos_phi * ry64 * sa + cy).to(f32)
+        cur.append(svg_map_pt(m, px, py, ox, oy, s))
+    }
+}
+
+fn vec_angle(ux: f64, uy: f64, vx: f64, vy: f64) f64 {
+    let dot = ux * vx + uy * vy
+    let len = math.sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy)).max(1e-12)
+    let c = (dot / len).max(-1.0).min(1.0)
+    let ang = math.acos(c)
+    return (ux * vy - uy * vx) < 0.0 ? -ang : ang
+}
+
+fn flatten_svg_path(d: String, m: SvgMatrix, ox: f32, oy: f32, s: f32) Array[Array[Point]] {
     let paths = Array[Array[Point]]{}
     let cur = Array[Point]{}
     let cx: f32 = 0; let cy: f32 = 0
     let sx: f32 = 0; let sy: f32 = 0
+    let prev_cx: f32 = 0; let prev_cy: f32 = 0
+    let prev_cmd: u8 = 0
     let cmd: u8 = 'M'
     let r = SvgPathReader{ d: d }
     while r.i < d.length {
@@ -403,11 +856,13 @@ fn flatten_svg_path(d: String, ox: f32, oy: f32, s: f32) Array[Array[Point]] {
         }
         if cmd == 'Z' || cmd == 'z' {
             if cur.length > 0 {
-                cur.append(.{ x: ox + sx * s, y: oy + sy * s })
+                cur.append(svg_map_pt(m, sx, sy, ox, oy, s))
                 paths.append(cur)
                 cur = Array[Point]{}
             }
             cx = sx; cy = sy
+            prev_cx = cx; prev_cy = cy
+            prev_cmd = cmd
             continue
         }
         if cmd == 'M' || cmd == 'm' {
@@ -416,46 +871,95 @@ fn flatten_svg_path(d: String, ox: f32, oy: f32, s: f32) Array[Array[Point]] {
             if cur.length > 0 { paths.append(cur); cur = Array[Point]{} }
             if cmd == 'm' { cx += nx; cy += ny } else { cx = nx; cy = ny }
             sx = cx; sy = cy
-            cur.append(.{ x: ox + cx * s, y: oy + cy * s })
+            prev_cx = cx; prev_cy = cy
+            cur.append(svg_map_pt(m, cx, cy, ox, oy, s))
+            prev_cmd = cmd
             cmd = cmd == 'm' ? 'l' : 'L'
         } else if cmd == 'L' || cmd == 'l' {
             let nx = r.read_num() ?! break
             let ny = r.read_num() ?! break
             if cmd == 'l' { cx += nx; cy += ny } else { cx = nx; cy = ny }
-            cur.append(.{ x: ox + cx * s, y: oy + cy * s })
+            prev_cx = cx; prev_cy = cy
+            cur.append(svg_map_pt(m, cx, cy, ox, oy, s))
+            prev_cmd = cmd
         } else if cmd == 'H' || cmd == 'h' {
             let nx = r.read_num() ?! break
             if cmd == 'h' : cx += nx else : cx = nx
-            cur.append(.{ x: ox + cx * s, y: oy + cy * s })
+            prev_cx = cx; prev_cy = cy
+            cur.append(svg_map_pt(m, cx, cy, ox, oy, s))
+            prev_cmd = cmd
         } else if cmd == 'V' || cmd == 'v' {
             let ny = r.read_num() ?! break
             if cmd == 'v' : cy += ny else : cy = ny
-            cur.append(.{ x: ox + cx * s, y: oy + cy * s })
-        } else if cmd == 'Q' || cmd == 'q' {
-            let x1 = r.read_num() ?! break; let y1 = r.read_num() ?! break
-            let x2 = r.read_num() ?! break; let y2 = r.read_num() ?! break
-            if cmd == 'q' { x1 += cx; y1 += cy; x2 += cx; y2 += cy }
-            each 1 .. 9 as step {
+            prev_cx = cx; prev_cy = cy
+            cur.append(svg_map_pt(m, cx, cy, ox, oy, s))
+            prev_cmd = cmd
+        } else if cmd == 'Q' || cmd == 'q' || cmd == 'T' || cmd == 't' {
+            let x1: f32 = cx; let y1: f32 = cy
+            let x2: f32 = 0; let y2: f32 = 0
+            if cmd == 'Q' || cmd == 'q' {
+                x1 = r.read_num() ?! break; y1 = r.read_num() ?! break
+                x2 = r.read_num() ?! break; y2 = r.read_num() ?! break
+                if cmd == 'q' { x1 += cx; y1 += cy; x2 += cx; y2 += cy }
+            } else {
+                x2 = r.read_num() ?! break; y2 = r.read_num() ?! break
+                if cmd == 't' { x2 += cx; y2 += cy }
+                if prev_cmd == 'Q' || prev_cmd == 'q' || prev_cmd == 'T' || prev_cmd == 't' {
+                    x1 = 2 * cx - prev_cx
+                    y1 = 2 * cy - prev_cy
+                }
+            }
+            each 1 .. 8 as step {
                 let t = step.to(f32) / 8.0
                 let mt = 1.0 - t
                 let px = mt * mt * cx + 2 * mt * t * x1 + t * t * x2
                 let py = mt * mt * cy + 2 * mt * t * y1 + t * t * y2
-                cur.append(.{ x: ox + px * s, y: oy + py * s })
+                cur.append(svg_map_pt(m, px, py, ox, oy, s))
             }
+            prev_cx = x1; prev_cy = y1
             cx = x2; cy = y2
-        } else if cmd == 'C' || cmd == 'c' {
-            let x1 = r.read_num() ?! break; let y1 = r.read_num() ?! break
-            let x2 = r.read_num() ?! break; let y2 = r.read_num() ?! break
-            let x3 = r.read_num() ?! break; let y3 = r.read_num() ?! break
-            if cmd == 'c' { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x3 += cx; y3 += cy }
-            each 1 .. 11 as step {
+            prev_cmd = cmd
+        } else if cmd == 'C' || cmd == 'c' || cmd == 'S' || cmd == 's' {
+            let x1: f32 = cx; let y1: f32 = cy
+            let x2: f32 = 0; let y2: f32 = 0
+            let x3: f32 = 0; let y3: f32 = 0
+            if cmd == 'C' || cmd == 'c' {
+                x1 = r.read_num() ?! break; y1 = r.read_num() ?! break
+                x2 = r.read_num() ?! break; y2 = r.read_num() ?! break
+                x3 = r.read_num() ?! break; y3 = r.read_num() ?! break
+                if cmd == 'c' { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x3 += cx; y3 += cy }
+            } else {
+                x2 = r.read_num() ?! break; y2 = r.read_num() ?! break
+                x3 = r.read_num() ?! break; y3 = r.read_num() ?! break
+                if cmd == 's' { x2 += cx; y2 += cy; x3 += cx; y3 += cy }
+                if prev_cmd == 'C' || prev_cmd == 'c' || prev_cmd == 'S' || prev_cmd == 's' {
+                    x1 = 2 * cx - prev_cx
+                    y1 = 2 * cy - prev_cy
+                }
+            }
+            each 1 .. 10 as step {
                 let t = step.to(f32) / 10.0
                 let mt = 1.0 - t
                 let px = mt * mt * mt * cx + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3
                 let py = mt * mt * mt * cy + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3
-                cur.append(.{ x: ox + px * s, y: oy + py * s })
+                cur.append(svg_map_pt(m, px, py, ox, oy, s))
             }
+            prev_cx = x2; prev_cy = y2
             cx = x3; cy = y3
+            prev_cmd = cmd
+        } else if cmd == 'A' || cmd == 'a' {
+            let rx = r.read_num() ?! break
+            let ry = r.read_num() ?! break
+            let rot = r.read_num() ?! break
+            let large_arc = r.read_flag() ?! break
+            let sweep = r.read_flag() ?! break
+            let nx = r.read_num() ?! break
+            let ny = r.read_num() ?! break
+            if cmd == 'a' { nx += cx; ny += cy }
+            flatten_svg_arc(cur, cx, cy, rx, ry, rot, large_arc, sweep, nx, ny, m, ox, oy, s)
+            prev_cx = nx; prev_cy = ny
+            cx = nx; cy = ny
+            prev_cmd = cmd
         } else {
             let _ = r.read_num() ?! break
         }

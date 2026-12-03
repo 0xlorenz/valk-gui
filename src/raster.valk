@@ -1,5 +1,6 @@
 use image
 use valk.math
+use valk.mem
 
 // Fast pure-Valk RGBA32 2D framebuffer and analytical SDF rasterizer.
 // Matches the visual quality of the original SDF and text shaders on every platform and VM.
@@ -9,6 +10,7 @@ class Canvas {
     height: i32 (0)
     scale: f32 (1.0)
     pixels: mut &[u8] ([u8]{})
+    blur_scratch: mut &[u8] ([u8]{})
     clip_x0: i32 (0)
     clip_y0: i32 (0)
     clip_x1: i32 (0)
@@ -961,11 +963,14 @@ class Canvas {
         let rw = (x1 - x0).to(uint)
         let rh = (y1 - y0).to(uint)
         let rad = round32(radius * s).to(i32).max(1).min(24)
-        let tmp = [u8]{ 0 x (rw * rh * 4) }
+        let needed = rw * rh * 4
+        if this.blur_scratch.length < needed {
+            this.blur_scratch = [u8]{ 0 x needed }
+        }
         let cw = this.width.to(uint)
         @unsafe
         let px = this.pixels.data.@cast(*[u8])
-        let tp = tmp.data.@cast(*[u8])
+        let tp = this.blur_scratch.data.@cast(*[u8])
         // Horizontal pass
         let y: i32 = y0
         while y < y1 {
@@ -1090,17 +1095,51 @@ fn sample_gradient_color(from: Color, to: Color, stops: ?Array[GradientStop], t:
     return diff.to(f32) / total.to(f32)
 }
 
-/// Renders a headless (or live) window's scene into an RGBA `image.Image` for snapshot testing.
-+ fn render_scene_image(win: Window, scale: f32 (1.0)) ?image.Image {
-    let pw = round32(win.width * scale).to(i32).max(1)
-    let ph = round32(win.height * scale).to(i32).max(1)
-    let canvas = Canvas.new(pw, ph, scale)
+/// Buffer or dimension error thrown by `render_scene_into`.
++ union SizeError {
+    invalid_dimensions
+    buffer_too_small
+
+    + fn to_string() String $auto {
+        return match this : String {
+            .invalid_dimensions => "invalid dimensions"
+            .buffer_too_small => "buffer too small"
+        }
+    }
+}
+
+global snapshot_fonts: ?Fonts (null)
+global snapshot_canvas: ?Canvas (null)
+
+fn get_snapshot_fonts(scale: f32) Fonts {
+    let existing = snapshot_fonts
+    if isset(existing) {
+        existing.set_scale(scale)
+        return existing
+    }
+    let created = Fonts.new(.{}, scale)
+    snapshot_fonts = created
+    return created
+}
+
+fn rasterize_scene_to_canvas(win: Window, canvas: Canvas) {
+    let scale = canvas.scale
+    let fonts = get_snapshot_fonts(scale)
+    fonts.window = win
+    defer { fonts.window = null }
+    canvas.reset_clip()
     canvas.clear(win.theme.background)
     each win.scene.items as item {
         match item.kind {
             .quad => draw_quad(item, canvas)
             .shadow => canvas.shadow(item.bounds, item.corners, item.width, item.color)
             .blur => canvas.backdrop_blur(item.bounds, item.corners, item.width)
+            .text => {
+                let x = round32(item.bounds.x * scale) / scale
+                let middle = (item.center_symbols ? fonts.symbol_middle(item.font, item.text) : null) ?? fonts.cap_middle(item.font)
+                let y = floor32((item.bounds.y + item.font.line_height / 2 - middle) * scale + 0.499) / scale
+                fonts.draw(canvas, item.text, item.font, x, y, item.color)
+            }
             .image => {
                 let img_obj = item.image_obj
                 if isset(img_obj) {
@@ -1109,6 +1148,9 @@ fn sample_gradient_color(from: Color, to: Color, stops: ?Array[GradientStop], t:
                     let bytes = item.image_bytes
                     if isset(bytes) {
                         let dec = image.decode(bytes) !? null
+                        if isset(dec) : draw_image(item, dec.to_rgba(), canvas)
+                    } else if item.text.length > 0 {
+                        let dec = image.read(item.text) !? null
                         if isset(dec) : draw_image(item, dec.to_rgba(), canvas)
                     }
                 }
@@ -1120,9 +1162,34 @@ fn sample_gradient_color(from: Color, to: Color, stops: ?Array[GradientStop], t:
             .triangle => canvas.triangle(item.points[0], item.points[1], item.points[2], item.color)
             .clip => canvas.set_clip(item.bounds)
             .unclip => canvas.reset_clip()
-            default => {}
         }
     }
+    canvas.reset_clip()
+}
+
+/// Renders a headless (or live) window's scene into caller-provided RGBA32 buffer `out_rgba`
+/// (`w * h * 4` bytes), reusing internal scratch storage for zero-allocation repeated snapshots.
++ fn render_scene_into(win: Window, out_rgba: local mut &[u8], w: uint, h: uint, scale: f32 (1.0)) !SizeError {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || !(scale > 0.0) {
+        throw .invalid_dimensions
+    }
+    let needed = w * h * 4
+    if out_rgba.length < needed : throw .buffer_too_small
+    let canvas = snapshot_canvas ?? Canvas.new(w.to(i32), h.to(i32), scale)
+    canvas.resize(w.to(i32), h.to(i32), scale)
+    if w <= 4096 && h <= 4096 : snapshot_canvas = canvas
+    rasterize_scene_to_canvas(win, canvas)
+    @unsafe
+    mem.copy_bytes(canvas.pixels.data, out_rgba.data, needed)
+}
+
+/// Renders a headless (or live) window's scene into an RGBA `image.Image` for snapshot testing.
++ fn render_scene_image(win: Window, scale: f32 (1.0)) ?image.Image {
+    let s = scale > 0.0 ? scale : 1.0
+    let pw = round32(win.width * s).to(i32).max(1)
+    let ph = round32(win.height * s).to(i32).max(1)
+    let canvas = Canvas.new(pw, ph, s)
+    rasterize_scene_to_canvas(win, canvas)
     return image.Image.from_pixels(canvas.width.to(uint), canvas.height.to(uint), 4, canvas.pixels) !? null
 }
 

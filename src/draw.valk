@@ -110,14 +110,66 @@ fn primitive_bounds(p: Primitive) Bounds {
     return p.bounds
 }
 
+fn color_eq(a: Color, b: Color) bool {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a
+}
+
+fn opt_color_eq(a: ?Color, b: ?Color) bool {
+    if !isset(a) && !isset(b) : return true
+    if !isset(a) || !isset(b) : return false
+    return color_eq(a, b)
+}
+
 fn primitives_equal(a: Primitive, b: Primitive) bool {
     if a.kind != b.kind : return false
     if a.bounds.x != b.bounds.x || a.bounds.y != b.bounds.y || a.bounds.w != b.bounds.w || a.bounds.h != b.bounds.h : return false
-    if a.color.r != b.color.r || a.color.g != b.color.g || a.color.b != b.color.b || a.color.a != b.color.a : return false
-    if a.border_color.r != b.border_color.r || a.border_color.g != b.border_color.g || a.border_color.b != b.border_color.b || a.border_color.a != b.border_color.a : return false
+    if !color_eq(a.color, b.color) : return false
+    if !color_eq(a.border_color, b.border_color) : return false
+    if !opt_color_eq(a.border_color_top, b.border_color_top) : return false
+    if !opt_color_eq(a.border_color_right, b.border_color_right) : return false
+    if !opt_color_eq(a.border_color_bottom, b.border_color_bottom) : return false
+    if !opt_color_eq(a.border_color_left, b.border_color_left) : return false
+    if a.border_style != b.border_style : return false
+    if a.border.top != b.border.top || a.border.right != b.border.right || a.border.bottom != b.border.bottom || a.border.left != b.border.left : return false
+    if a.corners.top_left != b.corners.top_left || a.corners.top_right != b.corners.top_right || a.corners.bottom_right != b.corners.bottom_right || a.corners.bottom_left != b.corners.bottom_left : return false
+    if a.gradient != b.gradient : return false
+    if a.gradient {
+        if a.gradient_kind != b.gradient_kind || a.angle != b.angle || !color_eq(a.color2, b.color2) : return false
+        let sa = a.gradient_stops
+        let sb = b.gradient_stops
+        if isset(sa) != isset(sb) : return false
+        if isset(sa) && isset(sb) {
+            if sa.length != sb.length : return false
+            let i: uint = 0
+            while i < sa.length {
+                let xa = sa.get(i) !!
+                let xb = sb.get(i) !!
+                if xa.position != xb.position || !color_eq(xa.color, xb.color) : return false
+                i++
+            }
+        }
+    }
     if a.width != b.width || a.radius != b.radius || a.rotate_deg != b.rotate_deg : return false
+    if a.fit != b.fit || a.center_symbols != b.center_symbols : return false
     if a.text != b.text : return false
-    if a.points[0].x != b.points[0].x || a.points[0].y != b.points[0].y || a.points[1].x != b.points[1].x || a.points[1].y != b.points[1].y : return false
+    if a.kind == .text {
+        if a.font.name != b.font.name || a.font.size != b.font.size || a.font.weight != b.font.weight || a.font.italic != b.font.italic || a.font.line_height != b.font.line_height : return false
+    }
+    if a.kind == .image {
+        let ia = a.image_obj
+        let ib = b.image_obj
+        if isset(ia) != isset(ib) : return false
+        if isset(ia) && isset(ib) {
+            if ia != ib : return false
+        }
+        let ba = a.image_bytes
+        let bb = b.image_bytes
+        if isset(ba) != isset(bb) : return false
+        if isset(ba) && isset(bb) && ba != bb : return false
+    }
+    if a.points[0].x != b.points[0].x || a.points[0].y != b.points[0].y : return false
+    if a.points[1].x != b.points[1].x || a.points[1].y != b.points[1].y : return false
+    if a.points[2].x != b.points[2].x || a.points[2].y != b.points[2].y : return false
     return true
 }
 

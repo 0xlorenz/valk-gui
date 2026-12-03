@@ -53,6 +53,8 @@ Namespaces: [main](#main)
 ```js
 // Serializes an array of `AccessibleNode`s to JSON (suitable for external assistive tools, AT-SPI bridges, or snapshot testing).
 + fn accessibility_nodes_to_json(nodes: Array[AccessibleNode]) String
+// Appends `nodes` serialized as JSON into caller-provided `out`, avoiding intermediate allocations.
++ fn accessibility_nodes_to_json_into(nodes: Array[AccessibleNode], out: ByteBuffer) void
 // An element placed at a point of the window, painted above everything else. It moves to stay inside the window, opening upwards or leftwards when there is no room below or to the right; upwards it ends at `above` when given, such as the top of the button that opened it. For menus and popovers.
 + fn anchored(x: f32, y: f32, above: f32 (-1)) Div
 // A circle with initials, for a person.
@@ -102,8 +104,12 @@ Namespaces: [main](#main)
 + fn img(path: String) Div
 // An image decoded from raw PNG/JPG/BMP/QOI bytes (for example from `#embed`).
 + fn img_bytes(bytes: String) Div
+// Zero-copy slice variant of `img_bytes`: decodes raw image bytes (PNG/JPG/BMP/QOI/WebP/GIF) directly from `local &[u8]` without copying the byte buffer, caching decoded RGBA images by content hash within a bounded memory budget.
++ fn img_bytes_view(bytes: local &[u8]) Div
 // An image from an already-decoded `image.Image`.
 + fn img_from(img: Image) Div
+// Clears cached SVG documents for `path` (or all cached SVGs when `path` is empty).
++ fn invalidate_svg_cache(path: String ("")) void
 // A key or key combination in a box, such as "Ctrl+S".
 + fn kbd(win: Window, keys: String) Div
 // A short label for a key, as shown in menus.
@@ -128,6 +134,8 @@ Namespaces: [main](#main)
 + fn radio(win: Window, checked: bool, label: String) Div
 // Renders a headless (or live) window's scene into an RGBA `image.Image` for snapshot testing.
 + fn render_scene_image(win: Window, scale: f32 (1.0)) ?Image
+// Renders a headless (or live) window's scene into caller-provided RGBA32 buffer `out_rgba` (`w * h * 4` bytes), reusing internal scratch storage for zero-allocation repeated snapshots.
++ fn render_scene_into(win: Window, out_rgba: local mut &[u8], w: uint, h: uint, scale: f32 (1.0)) void !SizeError
 // Reveals `path` (file or folder) in the operating system's file manager.
 + fn reveal_in_file_manager(path: String) bool
 // A color from a hex number such as `0x3b82f6`, fully opaque.
@@ -150,10 +158,12 @@ Namespaces: [main](#main)
 + fn slider(win: Window, value: f32, on_change: fn(f32)()) Div
 // A spinning circle, for work in progress. It keeps the window drawing while shown.
 + fn spinner(win: Window, size: f32 (18)) Div
-// Renders an SVG file as a crisp, tintable vector element. Uses `currentColor` (the inherited text color) whenever a shape uses `currentColor` or leaves fill/stroke unset.
+// Renders an SVG file as a crisp, tintable vector element, caching parsed documents by path. Uses `currentColor` (the inherited text color) whenever a shape uses `currentColor` or leaves fill/stroke unset.
 + fn svg(path: String, size: f32 (0)) Div
 // Renders SVG XML bytes (for example from `#embed`) as a crisp, tintable vector element.
 + fn svg_bytes(data: String, size: f32 (0)) Div
+// Zero-copy slice variant of `svg_bytes`: hashes and caches SVG XML from `local &[u8]` without copying the byte buffer on cache hits.
++ fn svg_bytes_view(data: local &[u8], size: f32 (0)) Div
 // An on/off switch. Toggle your state in `on_click`.
 + fn switch(win: Window, on: bool) Div
 // Returns the OS color scheme preference (light, dark, or unknown).
@@ -167,7 +177,7 @@ Namespaces: [main](#main)
 + fn uniform_grid(win: Window, id: String, count: uint, cols: uint, row_height: f32, cell: fn(uint)(Div), gap: f32 (8)) Div
 // A scrolling list of `count` rows of equal height that only builds the rows in view, so it stays fast with any number of rows. `row` builds the row at an index. `id` names the list; it must be unique in the window.
 + fn uniform_list(win: Window, id: String, count: uint, row_height: f32, row: fn(uint)(Div)) Div
-// A variable-height virtualized scrolling list. Measures rendered rows each frame and caches their heights, falling back to `estimated_height` for unmeasured rows.
+// A variable-height virtualized scrolling list. Measures rendered rows each frame and caches their heights per window with O(1) total-height delta tracking, falling back to `estimated_height` for unmeasured rows.
 + fn virtual_list(win: Window, id: String, count: uint, estimated_height: f32, row: fn(uint)(Div)) Div
 // `text` in the order it is drawn, left to right, with Arabic letters in their joined forms. Text elements and `Painter.text` do this already; it is for measuring or drawing by hand.
 + fn visual_text(text: String) String
@@ -323,6 +333,7 @@ Namespaces: [main](#main)
 // A searchable select dropdown with live filtering and keyboard selection.
 + class Combobox {
     + disabled: bool
+    ~+ highlighted: uint
     ~+ id: String
     + on_change: ?fn(uint, String)()
     + options: Array[String]
@@ -762,6 +773,7 @@ Namespaces: [main](#main)
 ```js
 // A font file for a family used with `Styled.font`.
 + struct FontFile {
+    + italic: bool
     + name: String
     + path: String
     + weight: FontWeight
@@ -928,7 +940,7 @@ Namespaces: [main](#main)
 ```
 
 ```js
-// Numeric input with +/- stepper buttons, min/max/step clamping, and horizontal drag-to-scrub.
+// Numeric input with +/- stepper buttons, keyboard focus & direct numeric typing, arrow-key stepping, min/max/step clamping, and horizontal drag-to-scrub.
 + class NumberInput {
     + disabled: bool
     ~+ id: String
@@ -939,6 +951,7 @@ Namespaces: [main](#main)
     + value: f64
 
     + fn decrement() void
+    + fn focus_handle(win: Window) FocusHandle
     + fn increment() void
     + static fn new(value: f64 (0), min: f64 (-1000000), max: f64 (1000000), step: f64 (1)) NumberInput
     + fn render(win: Window) Div
@@ -962,9 +975,13 @@ Namespaces: [main](#main)
     + fn fill_gradient(bounds: Bounds, from: Color, to: Color, angle: f32 (180), radius: f32 (0)) void
     // An image file drawn into `bounds`.
     + fn image(bounds: Bounds, path: String, radius: f32 (0), fit: ImageFit (.fill)) void
+    // A decoded in-memory `image.Image` drawn directly into `bounds` without disk I/O or re-decoding.
+    + fn image_from(bounds: Bounds, img: Image, radius: f32 (0), fit: ImageFit (.fill)) void
     + fn line(x1: f32, y1: f32, x2: f32, y2: f32, color: Color, width: f32 (1)) void
     // Connected lines through `points`, with round joins.
     + fn polyline(points: Array[Point], color: Color, width: f32 (1)) void
+    // Zero-copy slice variant of `polyline`: draws connected line segments through `points` without requiring an `Array[Point]` allocation.
+    + fn polyline_view(points: local &[Point], color: Color, width: f32 (1)) void
     + fn ring(x: f32, y: f32, radius: f32, color: Color, width: f32 (1)) void
     + fn stroke(bounds: Bounds, color: Color, width: f32 (1), radius: f32 (0)) void
     // One line of text in a line box 1.4 times the size high, with its top-left corner at `x`, `y`.
@@ -1191,6 +1208,16 @@ Namespaces: [main](#main)
     + spread: f32
     + x: f32
     + y: f32
+}
+```
+
+```js
+// Buffer or dimension error thrown by `render_scene_into`.
++ union SizeError {
+    invalid_dimensions
+    buffer_too_small
+
+    + fn to_string() String
 }
 ```
 
@@ -1517,7 +1544,11 @@ Namespaces: [main](#main)
     ~+ sort_asc: bool
     ~+ sort_col: ?uint
 
+    // Marks the cached sort order stale (call after mutating `rows` in place).
+    + fn invalidate() void
     + fn render(win: Window) Div
+    // Replaces `rows` and invalidates the cached sort order.
+    + fn set_rows(rows: Array[Array[String]]) void
     + fn sort_by(col: uint) void
 }
 ```
@@ -1572,7 +1603,7 @@ Namespaces: [main](#main)
 
     // Closes the inline find & replace bar.
     + fn close_find() void
-    // Returns all matches of `find_input.text` in the document.
+    // Returns all matches of `find_input.text` in the document (cached by version, query, and case sensitivity).
     + fn find_matches() Array[TextMatch]
     // Selects and reveals the next search match.
     + fn find_next() bool
@@ -1615,13 +1646,19 @@ Namespaces: [main](#main)
     + disabled: bool
     // The text size; the theme's when unset.
     + font_size: ?f32
+    // Maximum length in Unicode characters (0 means unlimited).
+    + max_length: uint
     // Called after every edit with the new text.
     + on_change: ?fn(String)()
+    // Optional hook called on key down before built-in editing; call `e.stop_propagation()` to intercept.
+    + on_key_down: ?fn(KeyEvent)()
     // Called when Enter is pressed.
     + on_submit: ?fn(String)()
     // Shows dots instead of the text.
     + password: bool
     + placeholder: String
+    // Allows selecting and copying, but not editing.
+    + read_only: bool
     + text: String
 
     // The focus handle of the field, for focusing it from code.
@@ -1748,6 +1785,8 @@ Namespaces: [main](#main)
 + class TrayIcon {
     ~+ tooltip: String
 
+    // Adds a checkable toggle item to the tray popup menu; `on_toggle` receives the new checked state.
+    + fn add_checkbox(label: String, checked: bool, on_toggle: fn(bool)(), disabled: bool (false)) void
     // Adds a clickable menu item to the tray popup menu.
     + fn add_item(label: String, on_click: fn()(), disabled: bool (false)) void
     // Adds a visual separator line to the tray popup menu.
@@ -1756,6 +1795,14 @@ Namespaces: [main](#main)
     + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String ("")) ?TrayIcon
     // Removes the tray icon from the system tray and frees its resources.
     + fn destroy() void
+    // Returns whether the checkbox menu entry at `index` is currently checked.
+    + fn is_checked(index: uint) bool
+    // Sets the checked state of the menu entry at `index` (0-based across items, checkboxes, and separators).
+    + fn set_checked(index: uint, checked: bool) void
+    // Enables or disables the menu entry at `index`.
+    + fn set_enabled(index: uint, enabled: bool) void
+    // Updates the tray icon image from a file path or raw PNG bytes.
+    + fn set_icon(icon_path: String (""), icon_png: String ("")) bool
     // Updates the tray icon's hover tooltip.
     + fn set_tooltip(text: String) void
 }
@@ -1792,6 +1839,8 @@ Namespaces: [main](#main)
 + class Window {
     // Automatically announces newly focused semantic elements via `announce()`.
     + a11y_announce_focus: bool
+    // Whether the F12 layout & style inspector shortcut is enabled.
+    + allow_inspector: bool
     // Whether the OS window is pinned always on top.
     ~+ always_on_top: bool
     // Screen-reader announcements recorded via `announce()`.
@@ -1852,8 +1901,8 @@ Namespaces: [main](#main)
     + fn accessibility_json() String
     // Collects all semantic accessibility nodes from the current tree.
     + fn accessibility_tree() Array[AccessibleNode]
-    // Adds a font family for `Styled.font`. Add one file per weight that is used; others fall back to the closest added weight.
-    + fn add_font(name: String, path: String, weight: FontWeight (.normal)) void
+    // Adds a font family for `Styled.font`. Add one file per weight/style that is used; others fall back to the closest added weight and style.
+    + fn add_font(name: String, path: String, weight: FontWeight (.normal), italic: bool (false)) void
     // Moves the clock of a headless window forward, runs what became due, and draws a frame.
     + fn advance(seconds: f64) void
     // Runs `callback` once after `seconds`, on the window's thread.
@@ -1926,6 +1975,8 @@ Namespaces: [main](#main)
     + fn inspect_at(x: f32, y: f32) ?Div
     // Formats a node's bounds, box model, style, role, and ancestor path for debugging.
     + fn inspect_node(n: Div) String
+    // Invalidates cached image data for `path` (or all cached images when `path` is empty), forcing reload from disk on the next frame.
+    + fn invalidate_image(path: String ("")) void
     // Whether the element with `id` (or its focus handle) currently has keyboard focus.
     + fn is_focused(id: String) bool
     + fn key_down(key: Key, modifiers: Modifiers (.{}), repeat: bool (false)) void
@@ -2000,6 +2051,10 @@ Namespaces: [main](#main)
     + fn transition(key: String, target: f32, seconds: f64 (0.15)) f32
     // Types text into the focused element, then draws a frame.
     + fn type_text(text: String) void
+    // Removes any key binding matching `keys`, returning whether one was removed.
+    + fn unbind(keys: String) bool
+    // Removes all key bindings registered for `action`, returning how many were removed.
+    + fn unbind_action(action: String) uint
     + fn unmaximize() void
     // Waits until every task started with `spawn` has finished and run its `done`, then draws a frame. For tests.
     + fn wait_tasks() void
@@ -2013,10 +2068,14 @@ Namespaces: [main](#main)
 ```js
 // How `run` opens the window.
 + class WindowOptions {
+    // Allows opening the built-in F12 layout & style inspector (set `false` in production builds).
+    + allow_inspector: bool
     // Keeps the window above other windows.
     + always_on_top: bool
     // Smooths the edges of shapes.
     + antialias: bool
+    // Desktop application identifier (Wayland `app_id` / X11 `WM_CLASS`), matching `<app_id>.desktop`.
+    + app_id: String
     // Whether the OS window has standard titlebar and border decorations.
     + decorated: bool
     // Font files tried, before the system's, for characters the fonts in use lack (such as Chinese or Japanese). `.ttf`, `.otf` or the first font of a `.ttc`.
@@ -2027,9 +2086,9 @@ Namespaces: [main](#main)
     + height: i32
     // Opens the window hidden.
     + hidden: bool
-    // Path to an image file (such as a `.png`) for the window icon on X11 and Windows.
+    // Path to an image file (such as a `.png`) for the window icon.
     + icon: String
-    // Raw PNG bytes (for example from `#embed`) for the window icon on X11 and Windows.
+    // Raw PNG bytes (for example from `#embed`) for the window icon.
     + icon_png: String
     // Maximum window height (0 means unlimited).
     + max_height: i32

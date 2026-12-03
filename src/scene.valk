@@ -106,6 +106,18 @@ use image
         }
     }
 
+    /// Zero-copy slice variant of `polyline`: draws connected line segments through `points`
+    /// without requiring an `Array[Point]` allocation.
+    + fn polyline_view(points: local &[Point], color: Color, width: f32 (1)) {
+        let i: uint = 1
+        while i < points.length {
+            let a = points[i - 1]
+            let b = points[i]
+            this.line(a.x, a.y, b.x, b.y, color, width)
+            i++
+        }
+    }
+
     /// An arc of a circle from angle `start` to `end`, in degrees clockwise from the right.
     + fn arc(x: f32, y: f32, radius: f32, start: f32, end: f32, color: Color, width: f32 (1)) {
         this.window.scene.add(.{
@@ -147,6 +159,11 @@ use image
     /// An image file drawn into `bounds`.
     + fn image(bounds: Bounds, path: String, radius: f32 (0), fit: ImageFit (.fill)) {
         this.window.scene.add(.{ kind: .image, bounds: bounds, color: white().fade(this.alpha), text: path, fit: fit, corners: Corners.all(radius).clamp(bounds.w, bounds.h) })
+    }
+
+    /// A decoded in-memory `image.Image` drawn directly into `bounds` without disk I/O or re-decoding.
+    + fn image_from(bounds: Bounds, img: image.Image, radius: f32 (0), fit: ImageFit (.fill)) {
+        this.window.scene.add(.{ kind: .image, bounds: bounds, color: white().fade(this.alpha), image_obj: img, fit: fit, corners: Corners.all(radius).clamp(bounds.w, bounds.h) })
     }
 
     /// Limits drawing to `bounds` until `unclip`.

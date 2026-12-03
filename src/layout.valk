@@ -70,8 +70,14 @@ class Layout {
         if w < 0 || h < 0 {
             let iw = w >= 0 ? (w - pad.horizontal).max(0) : UNKNOWN
             let ih = h >= 0 ? (h - pad.vertical).max(0) : UNKNOWN
-            let iaw = iw >= 0 ? iw : (aw - pad.horizontal).max(0)
-            let iah = ih >= 0 ? ih : (ah - pad.vertical).max(0)
+            let eff_aw = aw
+            let max_w = s.max_width
+            if isset(max_w) : eff_aw = eff_aw.min(max_w)
+            let eff_ah = ah
+            let max_h = s.max_height
+            if isset(max_h) : eff_ah = eff_ah.min(max_h)
+            let iaw = iw >= 0 ? iw : (eff_aw - pad.horizontal).max(0)
+            let iah = ih >= 0 ? ih : (eff_ah - pad.vertical).max(0)
             let cw, ch = this.content_size(n, iw, ih, iaw, iah)
             if w < 0 : w = clamp_size(cw + pad.horizontal, s.min_width, s.max_width, pad.horizontal)
             if h < 0 : h = clamp_size(ch + pad.vertical, s.min_height, s.max_height, pad.vertical)
@@ -331,7 +337,10 @@ class Layout {
                 }
                 cross = cross.max(item.cross + item.mc_start + item.mc_end)
             }
+            let natural_cross = cross
             if single && cross_def >= 0 : cross = cross_def
+            let cross_scroll = (row ? s.overflow_y : s.overflow_x) == .scroll
+            let eff_cross = cross_scroll ? natural_cross.max(cross) : cross
             // Stretched items take the line's cross size
             if !single || cross_def < 0 {
                 each line as item {
@@ -345,10 +354,10 @@ class Layout {
             }
             let line_used: f32 = gaps
             each line as item : line_used += item.main + item.mm_start + item.mm_end
-            line_cross.append(cross)
+            line_cross.append(eff_cross)
             line_main.append(line_used)
             main_content = main_content.max(line_used)
-            cross_content += cross + (li > 0 ? cross_gap : 0)
+            cross_content += eff_cross + (li > 0 ? cross_gap : 0)
         }
         let content_w = row ? main_content : cross_content
         let content_h = row ? cross_content : main_content

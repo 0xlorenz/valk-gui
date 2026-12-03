@@ -8,10 +8,16 @@
     + on_change: ?fn(String)() (null)
     /// Called when Enter is pressed.
     + on_submit: ?fn(String)() (null)
+    /// Optional hook called on key down before built-in editing; call `e.stop_propagation()` to intercept.
+    + on_key_down: ?fn(KeyEvent)() (null)
     /// Shows dots instead of the text.
     + password: bool (false)
     /// Disables editing and interaction.
     + disabled: bool (false)
+    /// Allows selecting and copying, but not editing.
+    + read_only: bool (false)
+    /// Maximum length in Unicode characters (0 means unlimited).
+    + max_length: uint (0)
     /// The text size; the theme's when unset.
     + font_size: ?f32 (null)
     /// The caret position as a byte offset.
@@ -64,7 +70,14 @@
             .bg(theme.surface).border(1).border_color(focused ? theme.accent : theme.border).rounded(theme.radius)
             .cursor_text().role(.textbox).aria_label(this.placeholder).disabled(this.disabled)
             .track_focus(fh)
-            .on_key_down(fn(e) { this.key(win, e) })
+            .on_key_down(fn(e) {
+                let hook = this.on_key_down
+                if isset(hook) {
+                    hook(e)
+                    if e.stopped : return
+                }
+                this.key(win, e)
+            })
             .on_input(fn(t) { this.insert(t) })
             .child(canvas(fn(p, b) { this.paint(win, p, b) }).flex_1().h_full()
                 .on_mouse_down(fn(e) {
@@ -99,18 +112,9 @@
     }
 
     - fn index_at(win: Window, x: f32) uint {
-        let best: uint = 0
-        let best_distance: f32 = x.abs()
-        let i: uint = 0
-        while i < this.text.length {
-            i = next_boundary(this.text, i)
-            let d = (this.x_of(win, i) - x).abs()
-            if d < best_distance {
-                best = i
-                best_distance = d
-            }
-        }
-        return best
+        return find_boundary_at_x(this.text, 0, this.text.length, x, fn(i: uint) f32 {
+            return this.x_of(win, i)
+        })
     }
 
     - fn paint(win: Window, p: Painter, b: Bounds) {
@@ -155,12 +159,14 @@
     }
 
     + fn undo() {
+        if this.read_only : return
         let snap = this.undo_stack.pop_last() ! return
         this.redo_stack.append((this.text, this.cursor))
         this.restore(snap)
     }
 
     + fn redo() {
+        if this.read_only : return
         let snap = this.redo_stack.pop_last() ! return
         this.undo_stack.append((this.text, this.cursor))
         this.restore(snap)
@@ -176,17 +182,32 @@
 
     /// Replaces the selection with `t`.
     + fn insert(t: String) {
+        if this.read_only : return
+        let clean = t.replace("\r", "").replace("\n", " ")
+        let a = this.anchor.min(this.cursor)
+        let b = this.anchor.max(this.cursor)
+        if this.max_length > 0 && clean.length > 0 {
+            let kept = this.text.range(0, a).utf8.length + this.text.range(b, this.text.length - b).utf8.length
+            let room = this.max_length > kept ? this.max_length - kept : 0
+            if clean.utf8.length > room {
+                let cut: uint = 0
+                let count: uint = 0
+                while cut < clean.length && count < room {
+                    cut = next_boundary(clean, cut)
+                    count++
+                }
+                clean = clean.range(0, cut)
+            }
+            if clean.length == 0 && a == b : return
+        }
         // Typing a word is one undo step
-        let typed = t.length == 1 && t != " "
+        let typed = clean.length == 1 && clean != " "
         if !typed || !this.last_typed || this.anchor != this.cursor {
             this.undo_stack.append((this.text, this.cursor))
             if this.undo_stack.length > 100 : this.undo_stack.remove(0)
             this.redo_stack.clear()
         }
         this.last_typed = typed
-        let clean = t.replace("\r", "").replace("\n", " ")
-        let a = this.anchor.min(this.cursor)
-        let b = this.anchor.max(this.cursor)
         this.text = this.text.range(0, a) + clean + this.text.range(b, this.text.length - b)
         this.cursor = a + clean.length
         this.anchor = this.cursor
@@ -290,10 +311,41 @@ fn is_word_byte(b: u8) bool {
     return b >= 0x80 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
 
+/// Binary-searches UTF-8 boundaries in `[start, limit]` for the byte offset whose measured width
+/// is closest to `target_x` in O(log N) measurements.
+fn find_boundary_at_x(text: String, start: uint, limit: uint, target_x: f32, measure: fn(uint)(f32)) uint {
+    if target_x <= 0 || start >= limit : return start
+    let lim = limit.min(text.length)
+    if measure(lim) <= target_x : return lim
+    let lo = start
+    let hi = lim
+    while true {
+        let next_lo = next_boundary(text, lo)
+        if next_lo >= hi : break
+        let raw_mid = lo + (hi - lo) / 2
+        let mid = raw_mid
+        while mid < hi && (text[mid] & 0xc0) == 0x80 : mid++
+        if mid >= hi {
+            mid = prev_boundary(text, raw_mid)
+        }
+        if mid <= lo : mid = next_lo
+        if mid >= hi : break
+        let w = measure(mid)
+        if w < target_x {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let d_lo = (measure(lo) - target_x).abs()
+    let d_hi = (measure(hi) - target_x).abs()
+    return d_hi < d_lo ? hi : lo
+}
+
 /// The start of the word at or before `i`.
 fn word_start(text: String, i: uint) uint {
     let j = i.min(text.length)
-    while j > 0 && !is_word_byte(text[j - 1]) && !is_word_byte(text[j]) : j--
+    while j > 0 && !is_word_byte(text[j - 1]) && (j >= text.length || !is_word_byte(text[j])) : j--
     while j > 0 && is_word_byte(text[j - 1]) : j--
     return j
 }

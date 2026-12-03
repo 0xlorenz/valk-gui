@@ -2,48 +2,51 @@
 /// stays fast with any number of rows. `row` builds the row at an index. `id` names the list;
 /// it must be unique in the window.
 + fn uniform_list(win: Window, id: String, count: uint, row_height: f32, row: fn(uint)(Div)) Div {
+    let rh = row_height.max(1)
     let scroll: f32 = 0
-    let viewport = win.height
+    let viewport = win.height.max(0)
     let prev = win.find(id)
     if isset(prev) {
-        scroll = prev.scroll_y
-        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h
+        scroll = prev.scroll_y.max(0)
+        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h.max(0)
     }
-    let first = floor32(scroll / row_height).to(uint).min(count)
-    let last = (first + ceil32(viewport / row_height).to(uint) + 1).min(count)
+    let first = floor32(scroll / rh).to(uint).min(count)
+    let last = (first + ceil32(viewport / rh).to(uint) + 1).min(count)
     let list = div().id(id).overflow_y_scroll()
-        .child(div().h(first.to(f32) * row_height).flex_shrink_0())
+        .child(div().h(first.to(f32) * rh).flex_shrink_0())
     each first .. last - first as i {
-        let r = row(i).h(row_height).flex_shrink_0()
+        let r = row(i).h(rh).flex_shrink_0()
         if !isset(r.name) : r.id(id + "/" + i)
         list.child(r)
     }
-    return list.child(div().h((count - last).to(f32) * row_height).flex_shrink_0())
+    return list.child(div().h((count - last).to(f32) * rh).flex_shrink_0())
 }
 
 /// A virtualized scrolling grid of `count` cells in `cols` equal columns with fixed `row_height`,
 /// building only the rows currently in view.
 + fn uniform_grid(win: Window, id: String, count: uint, cols: uint, row_height: f32, cell: fn(uint)(Div), gap: f32 (8)) Div {
     let c = cols.max(1)
-    let rows = (count + c - 1) / c
-    let stride = row_height + gap
+    let rh = row_height.max(1)
+    let g = gap.max(0)
+    let rows = count == 0 ? 0 : (count + c - 1) / c
+    let stride = (rh + g).max(1)
     let scroll: f32 = 0
-    let viewport = win.height
+    let viewport = win.height.max(0)
     let prev = win.find(id)
     if isset(prev) {
-        scroll = prev.scroll_y
-        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h
+        scroll = prev.scroll_y.max(0)
+        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h.max(0)
     }
     let first = floor32(scroll / stride).to(uint).min(rows)
     let last = (first + ceil32(viewport / stride).to(uint) + 1).min(rows)
     let list = div().id(id).overflow_y_scroll()
         .child(div().h(first.to(f32) * stride).flex_shrink_0())
     each first .. last - first as r {
-        let row_div = div().id(id + "/r" + r).flex().gap(gap).h(row_height).mb(r + 1 < rows ? gap : 0).flex_shrink_0()
+        let row_div = div().id(id + "/r" + r).flex().gap(g).h(rh).mb(r + 1 < rows ? g : 0).flex_shrink_0()
         each 0 .. c as col {
             let idx = r * c + col
             if idx < count {
-                let item = cell(idx).flex_1().h(row_height)
+                let item = cell(idx).flex_1().h(rh)
                 if !isset(item.name) : item.id(id + "/" + idx)
                 row_div.child(item)
             } else {
@@ -56,54 +59,145 @@
     return list.child(div().h(remaining.to(f32) * stride).flex_shrink_0())
 }
 
-global virtual_heights: Map[HashMap[uint, f32]] (.{})
+class VirtualListState {
+    heights: HashMap[uint, f32] (.{})
+    measured_delta: f32 (0)
+    est: f32 (0)
+    count: uint (0)
+    has_measured: bool (false)
+    min_measured: uint (0)
+    max_measured: uint (0)
+
+    fn sync(est: f32, count: uint) {
+        if this.est != est || this.count != count {
+            this.est = est
+            this.count = count
+            // Recompute measured_delta and prune out-of-range keys when list geometry changes
+            let delta: f32 = 0
+            let stale = Array[uint]{}
+            let has = false
+            let mn: uint = 0
+            let mx: uint = 0
+            each this.heights as h, idx {
+                if idx >= count {
+                    stale.append(idx)
+                } else {
+                    delta += h - est
+                    if !has {
+                        mn = idx; mx = idx; has = true
+                    } else {
+                        if idx < mn : mn = idx
+                        if idx > mx : mx = idx
+                    }
+                }
+            }
+            each stale as idx : this.heights.remove(idx)
+            this.measured_delta = delta
+            this.has_measured = has
+            this.min_measured = mn
+            this.max_measured = mx
+        }
+    }
+
+    fn record(idx: uint, h: f32) {
+        if idx >= this.count || h <= 0 : return
+        let prev = this.heights.get(idx) !? this.est
+        if (prev - h).abs() < 0.01 && this.heights.has(idx) : return
+        this.measured_delta += h - prev
+        // Cap cache size to prevent unbounded growth on huge scrolling sessions
+        if !this.heights.has(idx) && this.heights.length >= 4096 {
+            this.heights.clear()
+            this.measured_delta = h - this.est
+            this.has_measured = true
+            this.min_measured = idx
+            this.max_measured = idx
+            this.heights.set(idx, h)
+            return
+        }
+        this.heights.set(idx, h)
+        if !this.has_measured {
+            this.has_measured = true
+            this.min_measured = idx
+            this.max_measured = idx
+        } else {
+            if idx < this.min_measured : this.min_measured = idx
+            if idx > this.max_measured : this.max_measured = idx
+        }
+    }
+
+    fn total_height() f32 {
+        return (this.count.to(f32) * this.est + this.measured_delta).max(0)
+    }
+}
 
 /// A variable-height virtualized scrolling list. Measures rendered rows each frame and caches
-/// their heights, falling back to `estimated_height` for unmeasured rows.
+/// their heights per window with O(1) total-height delta tracking, falling back to
+/// `estimated_height` for unmeasured rows.
 + fn virtual_list(win: Window, id: String, count: uint, estimated_height: f32, row: fn(uint)(Div)) Div {
     let est = estimated_height.max(1)
-    let cached = virtual_heights.get(id) !? null
-    let heights = isset(cached) ? cached : HashMap[uint, f32]{}
-    if !isset(cached) : virtual_heights.set(id, heights)
+    let st = win.virtual_lists.get(id) !? VirtualListState{}
+    if !win.virtual_lists.has(id) {
+        if win.virtual_lists.length >= 128 : win.virtual_lists.clear()
+        win.virtual_lists.set(id, st)
+    }
+    st.sync(est, count)
+
     let scroll: f32 = 0
-    let viewport = win.height
+    let viewport = win.height.max(0)
     let prev = win.find(id)
     if isset(prev) {
-        scroll = prev.scroll_y
-        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h
+        scroll = prev.scroll_y.max(0)
+        viewport = prev.bounds.inset(scroll_inner_edges(prev.style)).h.max(0)
         // Record measured heights from previous frame's rendered rows
+        let prefix = id + "/"
         each prev.child_nodes as child {
             let cname = child.name
-            if isset(cname) && cname.starts_with(id + "/") {
-                let idx_str = cname.range(id.length + 1, cname.length - id.length - 1)
+            if isset(cname) && cname.starts_with(prefix) {
+                let idx_str = cname.range(prefix.length, cname.length - prefix.length)
                 let idx = idx_str.to(uint) ! continue
-                if child.bounds.h > 0 : heights.set(idx, child.bounds.h)
+                if child.bounds.h > 0 : st.record(idx, child.bounds.h)
             }
         }
     }
-    // Find visible range using measured/estimated heights
+
+    // Find visible range in O(1) across unmeasured spans + O(measured in path)
     let y: f32 = 0
     let first: uint = 0
-    let top_pad: f32 = 0
-    while first < count {
-        let h = heights.get(first) !? est
-        if y + h >= scroll : break
-        y += h
-        first++
+    if count > 0 {
+        if !st.has_measured {
+            first = floor32(scroll / est).to(uint).min(count)
+            y = first.to(f32) * est
+        } else {
+            // Fast-skip unmeasured prefix before min_measured
+            if st.min_measured > 0 && scroll > 0 {
+                let pre_rows = floor32(scroll / est).to(uint).min(st.min_measured)
+                first = pre_rows
+                y = pre_rows.to(f32) * est
+            }
+            while first < count && y < scroll {
+                if first > st.max_measured {
+                    // Remaining rows are all unmeasured: jump in O(1)
+                    let skip = floor32((scroll - y) / est).to(uint).min(count - first)
+                    first += skip
+                    y += skip.to(f32) * est
+                    break
+                }
+                let h = st.heights.get(first) !? est
+                if y + h >= scroll : break
+                y += h
+                first++
+            }
+        }
     }
-    top_pad = y
+    let top_pad = y
     let last = first
     let end_y = scroll + viewport + est
     while last < count && y < end_y {
-        y += heights.get(last) !? est
+        let h = st.has_measured && last >= st.min_measured && last <= st.max_measured ? (st.heights.get(last) !? est) : est
+        y += h
         last++
     }
-    let bot_pad: f32 = 0
-    let j = last
-    while j < count {
-        bot_pad += heights.get(j) !? est
-        j++
-    }
+    let bot_pad = (st.total_height() - y).max(0)
     let list = div().id(id).overflow_y_scroll()
         .child(div().h(top_pad).flex_shrink_0())
     each first .. last - first as i {

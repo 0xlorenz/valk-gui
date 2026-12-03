@@ -70,7 +70,7 @@ gui.div().flex().items_center().gap(8).px(12).h(40)
 | Wrapping | `flex_wrap()`; `grid(columns)` with `col_span(n)` on cells |
 | Paint | `bg`, `bg_gradient(from, to, angle)`, `border(w)`, `border_t/r/b/l`, `border_color`, `rounded(r)`, `rounded_t/b/l/r/tl/tr/br/bl(r)`, `rounded_full()`, `shadow_sm/md/lg()`, `opacity`, `cursor_pointer()` |
 | Text | `text_color`, `text_size(px)`, `text_xs` ... `text_3xl`, `font_medium/semibold/bold()`, `italic()`, `underline()`, `line_through()`, `line_height`, `text_center()`, `truncate()`, `whitespace_nowrap()`, `font(name)`, `selectable()` |
-| Images | `gui.img(path)` with `object_cover()` or `object_contain()`; `rounded` clips them |
+| Images | `gui.img(path)`, `gui.img_bytes(bytes)`, `gui.img_bytes_view(slice)`, `gui.img_from(img)` with `object_cover()` or `object_contain()`; `rounded` clips them |
 | Visibility | `hidden()` (no space), `invisible()` (keeps its space), `tooltip(text)` |
 
 Text styles are inherited by children. Sizes are logical pixels. Colors come from
@@ -155,6 +155,7 @@ of its parents; menus and command palettes show them with `win.shortcut(action)`
 ```rust
 win.bind("secondary-s", "save") _
 win.bind("secondary-shift-p", "palette") _
+win.unbind("secondary-s")                            // remove a binding
 gui.div().on_action("save", fn() { this.save() })
 win.dispatch("save")                                 // from code, such as a menu
 ```
@@ -163,9 +164,7 @@ Escape runs the last `on_dismiss` handler in the tree, which closes menus and di
 
 ## Components
 
-`gui.TextInput` (one line) and `gui.TextArea` (many lines, with wrapping, line numbers, syntax
-colors and read-only mode) edit text with selection, word jumps, the clipboard, and undo. `gui.Select` is
-a dropdown. Keep these with your state:
+`gui.TextInput` (one line, with `read_only` and Unicode `max_length`) and `gui.TextArea` (many lines, with wrapping, line numbers, syntax colors, scrollbars, find & replace, and read-only mode) edit text with selection, word jumps, the clipboard, primary selection paste, and undo. `gui.Select`, `gui.Combobox`, `gui.MultiSelect`, `gui.NumberInput`, `gui.DatePicker`, `gui.ColorPicker`, `gui.Table` (with O(N log N) sorting and synced horizontal scroll), `gui.TreeView` (virtualized with cycle guards), `gui.SplitPane`, `gui.CommandPalette`, `gui.ToastStack`, `gui.Popover`, and `gui.MenuBar` are built in. Keep stateful widgets with your state:
 
 ```rust
 class Login is gui.Render {
@@ -181,8 +180,8 @@ class Login is gui.Render {
 ```
 
 The others are functions that return a `Div` to style further: `button`, `button_primary` and
-`icon_button`, `checkbox`, `radio`, `switch`, `slider`, `progress`, `spinner`, `tabs`, `badge`,
-`kbd`, `avatar`, `card` and `divider`. `gui.icon(.search)` draws one of 50 line icons. They take
+`icon_button`, `checkbox`, `radio`, `switch`, `slider`, `progress`, `spinner`, `tabs`, `segmented`,
+`breadcrumbs`, `pagination`, `skeleton`, `badge`, `kbd`, `avatar`, `card` and `divider`. `gui.icon(.search)` draws one of 155+ line icons. They take
 their colors from `win.theme`, which is `gui.Theme.dark()` unless `WindowOptions.theme` or
 `win.theme` says otherwise.
 
@@ -243,15 +242,27 @@ gui.canvas(fn(p, b) {
 
 ## Fonts
 
-The built-in font is [Inter](https://rsms.me/inter/) in four weights and italic. Characters it
+The built-in font is [Inter](https://rsms.me/inter/) in four weights and italic, with TrueType `kern` and OpenType `GPOS` (Format 1 & class-based Format 2) kerning and `CBDT`/`CBLC` multi-strike color emoji support. Characters it
 lacks, such as Chinese or Japanese, come from the system's fonts, or from
-`WindowOptions.fallback_fonts`. Hebrew and Arabic are drawn right to left, Arabic letters joined;
-`text_right()` aligns such text, and text is stored and edited in logical order. Add your own families and use them with `font(name)`:
+`WindowOptions.fallback_fonts` (`.ttc` collections are parsed in place). Text wrapping supports CJK characters and long URLs. Hebrew and Arabic are drawn right to left, Arabic letters joined;
+`text_right()` aligns such text, and text is stored and edited in logical order. Add your own families (including italic faces) and use them with `font(name)`:
 
 ```rust
-gui.run(app, .{ fonts: .{ .{ name: "mono", path: "fonts/JetBrainsMono-Regular.ttf" } } }) ! print("Could not open a window\n")
+gui.run(app, .{ fonts: .{ .{ name: "mono", path: "fonts/JetBrainsMono-Regular.ttf" }, .{ name: "mono", path: "fonts/JetBrainsMono-Italic.ttf", italic: true } } }) ! print("Could not open a window\n")
 gui.div().font("mono").child("let x = 1")
 ```
+
+## Simple vs High-Performance APIs
+
+Ergonomic helpers allocate and return convenient values by default, while zero-copy and buffer-reusing counterparts avoid per-frame allocations in hot loops:
+
+| Ergonomic | High-Performance / Zero-Copy |
+| --- | --- |
+| `gui.render_scene_image(win, scale)` | `gui.render_scene_into(win, out_rgba, w, h, scale)` (reuses caller RGBA slice) |
+| `gui.accessibility_nodes_to_json(nodes)` | `gui.accessibility_nodes_to_json_into(nodes, out_buf)` (appends into `ByteBuffer`) |
+| `gui.img_bytes(str)` / `gui.svg_bytes(str)` | `gui.img_bytes_view(slice)` / `gui.svg_bytes_view(slice)` (hash-cached `local &[u8]`) |
+| `p.polyline(arr, color, w)` / `p.image(b, path)` | `p.polyline_view(slice, color, w)` / `p.image_from(b, img)` |
+| `gui.uniform_list(...)` / `gui.virtual_list(...)` | Per-window O(1) delta height tracking, bounded internal image/glyph/scroll caches, `win.invalidate_image(path)` & `gui.invalidate_svg_cache(path)` |
 
 ## Testing
 
@@ -298,18 +309,19 @@ See [docs/theming.md](docs/theming.md) for theme presets, semantic tokens, and s
 
 ## Platform Notes
 
-- **GPU & Software Rendering:** Automatically uses SDL3's hardware-accelerated backend (Vulkan/OpenGL, Metal, D3D11/12) with a GPU glyph atlas and LRU texture cache, and falls back transparently to the pure-Valk software rasterizer on GPU-less VMs or for effects like `backdrop_blur` (`VALK_GUI_SOFTWARE=1` forces software mode).
-- **Multiple Windows & Menus:** Use `gui.App` for multi-window apps; `gui.MenuBar` installs into macOS's native top menu bar (`NSMenu`) and renders in-window on Linux and Windows.
-- **IME & International Text:** Supports inline IME composition (`EVENT_TEXT_EDITING` + `SDL_SetTextInputArea`), TrueType/OpenType kerning, combining marks, Latin & Arabic/Persian shaping, `CBDT`/`CBLC` color emoji, and `gui.bidi_map` visual cursor movement.
-- **Accessibility & Dev Tools:** Elements expose semantic `Role` / ARIA attributes via `win.accessibility_tree()`, `win.accessibility_json()`, and OS live announcements (`win.announce`). Press `F12` (or set `VALK_GUI_INSPECTOR=1` / `VALK_GUI_DEBUG=1`) for the interactive layout inspector and FPS overlay.
+- **Software & GPU Rendering:** `RendererMode.auto` (the default) uses the built-in pure-Valk analytical SDF software rasterizer with dirty-rect partial redraws for deterministic output across Linux, macOS, Windows, and headless/GPU-less VMs. Set `WindowOptions.renderer: .gpu` (or `VALK_GUI_GPU=1`) to opt into SDL3's hardware-accelerated backend (Vulkan/OpenGL, Metal, D3D11/12) with a GPU glyph atlas and LRU texture cache, falling back transparently to software for effects like `backdrop_blur` (`VALK_GUI_SOFTWARE=1` forces software mode).
+- **Multiple Windows, Menus & Tray:** Use `gui.App` for multi-window apps (full parity with `gui.run`, including frameless hit-testing, IME positioning, dirty-rect redraws, and `app_id`); `gui.MenuBar` installs into macOS's native top menu bar (`NSMenu`) and renders in-window on Linux and Windows; `gui.TrayIcon` supports dynamic icons (`set_icon`), checkboxes (`add_checkbox`/`set_checked`), and enabling/disabling entries (`set_enabled`).
+- **IME & International Text:** Supports inline IME composition (`EVENT_TEXT_EDITING` + `SDL_SetTextInputArea`), TrueType `kern` and OpenType `GPOS` Format 1 & Format 2 kerning, combining marks, CJK & URL wrapping, Latin & Arabic/Persian shaping, multi-strike `CBDT`/`CBLC` color emoji, and `gui.bidi_map` visual cursor movement.
+- **Accessibility & Dev Tools:** Elements expose semantic `Role` / ARIA attributes via `win.accessibility_tree()`, `win.accessibility_json()`, `gui.accessibility_nodes_to_json_into()`, and OS live announcements (`win.announce`). Press `F12` (disable in production with `WindowOptions.allow_inspector: false`) or set `VALK_GUI_INSPECTOR=1` / `VALK_GUI_DEBUG=1` for the interactive layout inspector and FPS overlay.
 
 ## Development
 
 ```sh
+make lint                # lint src with --deny-warnings
 make test                # headless tests
 make test-window         # opens a hidden window and checks the pixels (works with SDL_VIDEODRIVER=dummy)
-make sdl-win test-win    # the same tests built for Windows, run under Wine
+make test-win            # the same tests built for Windows, run under Wine
 make kanban              # build and run an example (see Examples)
 make examples            # build them all
-make docs                # docs/api.md
+make docs                # regenerate docs/api.md and docs/api-full.md
 ```

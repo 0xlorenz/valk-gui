@@ -64,8 +64,8 @@ use image
 
 value ELLIPSIS ("…")
 
-/// The lines `content` breaks into at `max_width`. Lines break between words; a word wider
-/// than `max_width` stays whole. `\n` always breaks.
+/// The lines `content` breaks into at `max_width`. Breaks between words, between CJK characters,
+/// and inside tokens wider than `max_width` (such as long URLs) when `max_width > 0`. `\n` always breaks.
 fn wrap_text(p: Platform, content: String, font: ResolvedFont, max_width: f32, nowrap: bool, ellipsis: bool, line_clamp: uint (0)) Array[String] {
     let lines = Array[String]{}
     if !content.contains("\n") {
@@ -88,29 +88,157 @@ fn wrap_text(p: Platform, content: String, font: ResolvedFont, max_width: f32, n
     }
     let space = p.text_width(" ", font)
     each paragraphs as para {
-        let line = ""
-        let line_w: f32 = 0
-        let started = false
-        each para.words() as word {
-            let ww = p.text_width(word, font)
-            if !started {
+        wrap_paragraph(p, para, font, max_width, space, lines)
+    }
+    return clamp_lines(p, lines, font, max_width, line_clamp)
+}
+
+fn is_cjk_breakable(cp: u32) bool {
+    return (cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x3400 && cp <= 0x4dbf) ||
+        (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xac00 && cp <= 0xd7af) ||
+        (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff00 && cp <= 0xffef) ||
+        (cp >= 0x20000 && cp <= 0x2a6df)
+}
+
+fn is_url_break_char(b: u8) bool {
+    return b == '/' || b == '-' || b == '_' || b == '?' || b == '&' || b == '=' || b == '.'
+}
+
+fn should_break_long_word(word: String, ww: f32, max_width: f32, font: ResolvedFont) bool {
+    if max_width < font.size * 2.0 || ww <= max_width + 0.01 : return false
+    if word.utf8.length >= 12 : return true
+    let i: uint = 0
+    while i < word.length {
+        if is_url_break_char(word[i]) : return true
+        i++
+    }
+    return false
+}
+
+/// Binary-searches the longest UTF-8 prefix of `s` starting at `start` whose width is `<= max_width`
+/// (always advancing by at least one code point when `start < s.length`).
+fn fit_prefix_end(p: Platform, s: String, start: uint, font: ResolvedFont, max_width: f32) uint {
+    let first_end = next_boundary(s, start)
+    if first_end >= s.length : return s.length
+    if p.text_width(s.range(start, s.length - start), font) <= max_width + 0.01 : return s.length
+    let lo = first_end
+    let hi = s.length
+    while true {
+        let next_lo = next_boundary(s, lo)
+        if next_lo >= hi : break
+        let raw_mid = lo + (hi - lo) / 2
+        let mid = raw_mid
+        while mid < hi && (s[mid] & 0xc0) == 0x80 : mid++
+        if mid >= hi : mid = prev_boundary(s, raw_mid)
+        if mid <= lo : mid = next_lo
+        if mid >= hi : break
+        if p.text_width(s.range(start, mid - start), font) <= max_width + 0.01 {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
+fn wrap_paragraph(p: Platform, para: String, font: ResolvedFont, max_width: f32, space: f32, out: Array[String]) {
+    let line = ""
+    let line_w: f32 = 0
+    let started = false
+    let i: uint = 0
+    let had_space = false
+    while i < para.length {
+        let b = para[i]
+        if b == ' ' || b == '\t' || b == '\r' {
+            had_space = true
+            i++
+            continue
+        }
+        let tok_start = i
+        let cp, clen = decode_utf8(para, i)
+        if is_cjk_breakable(cp) {
+            i += clen
+        } else {
+            while i < para.length {
+                let nb = para[i]
+                if nb == ' ' || nb == '\t' || nb == '\r' : break
+                let ncp, nlen = decode_utf8(para, i)
+                if is_cjk_breakable(ncp) : break
+                i += nlen
+            }
+        }
+        let word = para.range(tok_start, i - tok_start)
+        let sep = started && had_space ? " " : ""
+        let sep_w: f32 = sep.length > 0 ? space : 0
+        had_space = false
+        let ww = p.text_width(word, font)
+        if !started {
+            if should_break_long_word(word, ww, max_width, font) {
+                let pos: uint = 0
+                while pos < word.length {
+                    let end = fit_prefix_end(p, word, pos, font, max_width)
+                    if end < word.length {
+                        let min_pref = pos + (end - pos) / 2
+                        let k = end
+                        while k > min_pref {
+                            if is_url_break_char(word[k - 1]) { end = k; break }
+                            k--
+                        }
+                    }
+                    let chunk = word.range(pos, end - pos)
+                    if end < word.length {
+                        out.append(chunk)
+                    } else {
+                        line = chunk
+                        line_w = p.text_width(chunk, font)
+                        started = true
+                    }
+                    pos = end
+                }
+            } else {
                 line = word
                 line_w = ww
                 started = true
-                continue
             }
-            if line_w + space + ww <= max_width + 0.01 {
-                line = line + " " + word
-                line_w += space + ww
+            continue
+        }
+        if line_w + sep_w + ww <= max_width + 0.01 {
+            line = sep.length > 0 ? (line + " " + word) : (line + word)
+            line_w += sep_w + ww
+        } else {
+            out.append(line)
+            if should_break_long_word(word, ww, max_width, font) {
+                let pos: uint = 0
+                line = ""
+                line_w = 0
+                started = false
+                while pos < word.length {
+                    let end = fit_prefix_end(p, word, pos, font, max_width)
+                    if end < word.length {
+                        let min_pref = pos + (end - pos) / 2
+                        let k = end
+                        while k > min_pref {
+                            if is_url_break_char(word[k - 1]) { end = k; break }
+                            k--
+                        }
+                    }
+                    let chunk = word.range(pos, end - pos)
+                    if end < word.length {
+                        out.append(chunk)
+                    } else {
+                        line = chunk
+                        line_w = p.text_width(chunk, font)
+                        started = true
+                    }
+                    pos = end
+                }
             } else {
-                lines.append(line)
                 line = word
                 line_w = ww
             }
         }
-        lines.append(line)
     }
-    return clamp_lines(p, lines, font, max_width, line_clamp)
+    out.append(line)
 }
 
 fn clamp_lines(p: Platform, lines: Array[String], font: ResolvedFont, max_width: f32, max_lines: uint) Array[String] {
@@ -127,7 +255,7 @@ fn clamp_lines(p: Platform, lines: Array[String], font: ResolvedFont, max_width:
     return out
 }
 
-/// The width of the widest line and the number of lines of `wrap_text`, without making the lines.
+/// The width of the widest line and the number of lines of `wrap_text`.
 fn text_extent(p: Platform, content: String, font: ResolvedFont, max_width: f32, nowrap: bool, ellipsis: bool, line_clamp: uint (0)) (f32, uint) {
     if !content.contains("\n") {
         let w = p.text_width(content, font)
@@ -143,42 +271,35 @@ fn text_extent(p: Platform, content: String, font: ResolvedFont, max_width: f32,
         if line_clamp > 0 : count = count.min(line_clamp)
         return (ellipsis ? widest.min(max_width.max(0)) : widest, count)
     }
-    let space = p.text_width(" ", font)
+    let lines = wrap_text(p, content, font, max_width, false, ellipsis, line_clamp)
     let widest: f32 = 0
-    let count: uint = 0
-    each content.split("\n") as para {
-        let line_w: f32 = 0
-        let started = false
-        each para.words() as word {
-            let ww = p.text_width(word, font)
-            if !started {
-                line_w = ww
-                started = true
-            } else if line_w + space + ww <= max_width + 0.01 {
-                line_w += space + ww
-            } else {
-                widest = widest.max(line_w)
-                count++
-                line_w = ww
-            }
-        }
-        widest = widest.max(line_w)
-        count++
-    }
-    if line_clamp > 0 && count > line_clamp : count = line_clamp
-    return (widest, count)
+    each lines as l : widest = widest.max(p.text_width(l, font))
+    return (widest, lines.length)
 }
 
-/// `content` cut to fit `max_width` including a trailing "…".
+/// `content` cut to fit `max_width` including a trailing "…" (O(log N) width queries).
 fn truncate_text(p: Platform, content: String, font: ResolvedFont, max_width: f32) String {
     let room = max_width - p.text_width(ELLIPSIS, font)
-    let fit = ""
-    each content.utf8.chars() as ch {
-        let next = fit + ch
-        if p.text_width(next, font) > room : break
-        fit = next
+    if room <= 0 || content.length == 0 : return ELLIPSIS
+    if p.text_width(content, font) <= room : return content.trim() + ELLIPSIS
+    let lo: uint = 0
+    let hi = content.length
+    while true {
+        let next_lo = next_boundary(content, lo)
+        if next_lo >= hi : break
+        let raw_mid = lo + (hi - lo) / 2
+        let mid = raw_mid
+        while mid < hi && (content[mid] & 0xc0) == 0x80 : mid++
+        if mid >= hi : mid = prev_boundary(content, raw_mid)
+        if mid <= lo : mid = next_lo
+        if mid >= hi : break
+        if p.text_width(content.range(0, mid), font) <= room {
+            lo = mid
+        } else {
+            hi = mid
+        }
     }
-    return fit.trim() + ELLIPSIS
+    return content.range(0, lo).trim() + ELLIPSIS
 }
 
 /// The UTF-8 text of one Unicode code point.
