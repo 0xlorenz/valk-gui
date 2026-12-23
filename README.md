@@ -325,3 +325,7 @@ make kanban              # build and run an example (see Examples)
 make examples            # build them all
 make docs                # regenerate docs/api.md and docs/api-full.md
 ```
+
+## License
+
+[MIT](LICENSE). The bundled Inter font keeps its [own license](assets/fonts/Inter-LICENSE.txt).
