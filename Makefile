@@ -42,6 +42,9 @@ $(EXAMPLES):
 
 deps:
 	vman install
+	cd tests && vman install
+	cd tests/window && vman install
+	@for e in $(EXAMPLES); do (cd examples/$$e && vman install) || exit 1; done
 
 docs:
 	$(vc) doc . -o docs/api.md --markdown --no-private

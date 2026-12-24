@@ -32,7 +32,9 @@ jobs:
         run: |
           vman use "$VALK_VERSION"
           vman install
+          (cd tests && vman install)
           (cd tests/window && vman install)
+          for d in examples/*; do (cd "$d" && vman install); done
 
       - name: Lint
         run: make lint
