@@ -68,12 +68,15 @@ fn button_content(d: Div, label: String, ic: ?Icon) Div {
     let mark = div().size(16).rounded(4).border(1).flex_shrink_0()
     if indeterminate {
         mark.bg(accent).border_color(accent).child(canvas(fn(p, b) {
-            p.line(b.x + 3.5, b.y + 8, b.x + 12.5, b.y + 8, check_color, 2)
+            let cy = b.y + b.h * 0.5
+            p.line(b.x + 2.5, cy, b.x + b.w - 2.5, cy, check_color, 2)
         }).size_full())
     } else if checked {
         mark.bg(accent).border_color(accent).child(canvas(fn(p, b) {
-            p.line(b.x + 3.5, b.y + 8, b.x + 6.5, b.y + 11, check_color, 2)
-            p.line(b.x + 6.5, b.y + 11, b.x + 12.5, b.y + 4.5, check_color, 2)
+            let cx = b.x + b.w * 0.5
+            let cy = b.y + b.h * 0.5
+            p.line(cx - 4.5, cy, cx - 1.5, cy + 3, check_color, 2)
+            p.line(cx - 1.5, cy + 3, cx + 4.5, cy - 3, check_color, 2)
         }).size_full())
     } else {
         mark.bg(t.surface).border_color(t.border)

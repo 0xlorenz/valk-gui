@@ -172,3 +172,56 @@ test "TextInput: undo and redo" {
     win.press(.y, ctrl())
     assert(app.input.text == "hi ")
 }
+
+class CenteredCheckboxView is gui.Render {
+    indeterminate: bool (false)
+
+    fn render(win: gui.Window) gui.Div {
+        return gui.div().p(10).items_start()
+            .child(gui.checkbox(win, true, "", this.indeterminate).id("cb"))
+    }
+}
+
+test "Components: checkbox checkmark and indeterminate dash are centered inside border" {
+    let app = CenteredCheckboxView{}
+    let win = gui.headless(app, 200, 100)
+    let box = bounds(win, "cb")
+    let box_cx = box.x + box.w * 0.5
+    let box_cy = box.y + box.h * 0.5
+    let min_x: f32 = 1e9
+    let max_x: f32 = -1e9
+    let min_y: f32 = 1e9
+    let max_y: f32 = -1e9
+    let lines: uint = 0
+    each win.scene.items as item {
+        if item.kind == .line {
+            lines++
+            let p0 = item.points[0]
+            let p1 = item.points[1]
+            if p0.x < min_x : min_x = p0.x
+            if p1.x < min_x : min_x = p1.x
+            if p0.x > max_x : max_x = p0.x
+            if p1.x > max_x : max_x = p1.x
+            if p0.y < min_y : min_y = p0.y
+            if p1.y < min_y : min_y = p1.y
+            if p0.y > max_y : max_y = p0.y
+            if p1.y > max_y : max_y = p1.y
+        }
+    }
+    assert(lines == 2)
+    assert(same((min_x + max_x) * 0.5, box_cx))
+    assert(same((min_y + max_y) * 0.5, box_cy))
+
+    app.indeterminate = true
+    win.draw()
+    let dash_lines: uint = 0
+    each win.scene.items as item {
+        if item.kind == .line {
+            dash_lines++
+            assert(same((item.points[0].x + item.points[1].x) * 0.5, box_cx))
+            assert(same(item.points[0].y, box_cy))
+            assert(same(item.points[1].y, box_cy))
+        }
+    }
+    assert(dash_lines == 1)
+}
