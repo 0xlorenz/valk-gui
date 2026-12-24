@@ -53,6 +53,8 @@ use valk.math
     + screenshot: String ("")
     /// Opens the window hidden.
     + hidden: bool (false)
+    /// Initial window opacity in `0.0..=1.0` (1.0 is fully opaque).
+    + opacity: f32 (1.0)
     /// Allows opening the built-in F12 layout & style inspector (set `false` in production builds).
     + allow_inspector: bool (true)
     /// Called when the user attempts to close the window; return `false` to cancel closing.
@@ -65,9 +67,16 @@ use valk.math
     + on_system_theme_change: ?fn(SystemTheme)() (null)
 }
 
+/// Attention-request flash mode for `Window.flash`.
++ enum FlashKind { cancel, briefly, until_focused }
+
+/// Taskbar / dock progress indicator state for `Window.set_progress`.
++ enum TaskbarProgress { none, indeterminate, normal, paused, error }
+
 enum WindowCmdKind {
-    set_fullscreen, maximize, unmaximize, minimize, restore, raise, focus
+    set_fullscreen, maximize, unmaximize, minimize, restore, raise, focus, hide, show
     set_size, set_position, set_min_size, set_max_size, set_always_on_top
+    set_opacity, set_resizable, set_decorated, flash, set_progress
 }
 
 struct WindowCmd {
@@ -75,6 +84,7 @@ struct WindowCmd {
     flag: bool (false)
     a: i32 (0)
     b: i32 (0)
+    f: f32 (0)
 }
 
 /// Hit-test result for custom frameless windows.
@@ -85,6 +95,7 @@ struct ColorTransition {
     to: Color
     start: f64
     seconds: f64
+    easing: Easing (.ease_out)
 }
 
 /// A window and everything that lives across frames: focus, hover, scroll positions and
@@ -116,10 +127,20 @@ struct ColorTransition {
     ~+ maximized: bool (false)
     /// Whether the OS window is currently minimized.
     ~+ minimized: bool (false)
+    /// Whether the OS window is currently hidden (e.g. minimized to system tray).
+    ~+ hidden: bool (false)
     /// Whether the OS window is currently in fullscreen mode.
     ~+ fullscreen: bool (false)
     /// Whether the OS window is pinned always on top.
     ~+ always_on_top: bool (false)
+    /// Whether the OS window is resizable.
+    ~+ resizable: bool (true)
+    /// Current OS window opacity (`0.0..=1.0`).
+    ~+ opacity: f32 (1.0)
+    /// Current taskbar / dock progress state.
+    ~+ progress_state: TaskbarProgress (.none)
+    /// Current taskbar / dock progress value (`0.0..=1.0`).
+    ~+ progress_value: f32 (0)
     /// Whether the OS window currently has focus.
     ~+ window_focused: bool (true)
     /// The last non-maximized window size, useful for saving window state on close.
@@ -176,6 +197,7 @@ struct ColorTransition {
     tasks: Array[Pending] (.{})
     transitions: Map[Transition] (.{})
     color_transitions: Map[ColorTransition] (.{})
+    springs: Map[SpringState] (.{})
     // A wake-up for something time-based, such as a tooltip appearing
     wake_at: f64 (INF)
     drag_state: ?DragState (null)
@@ -267,6 +289,23 @@ struct ColorTransition {
         this.pending_cmds.append(.{ kind: .focus })
     }
 
+    /// Hides the OS window without exiting (e.g. when closing to a system tray icon).
+    + fn hide() {
+        this.hidden = true
+        this.window_focused = false
+        this.pending_cmds.append(.{ kind: .hide })
+        this.request_frame()
+    }
+
+    /// Shows and raises a previously hidden OS window.
+    + fn show() {
+        this.hidden = false
+        this.minimized = false
+        this.window_focused = true
+        this.pending_cmds.append(.{ kind: .show })
+        this.request_frame()
+    }
+
     + fn set_size(w: i32, h: i32) {
         let nw = w.max(1)
         let nh = h.max(1)
@@ -302,6 +341,43 @@ struct ColorTransition {
         this.pending_cmds.append(.{ kind: .set_always_on_top, flag: on })
     }
 
+    /// Sets window opacity in `0.0..=1.0` (1.0 is fully opaque).
+    + fn set_opacity(opacity: f32) {
+        let clamped = clamp32(opacity, 0.0, 1.0)
+        this.opacity = clamped
+        this.pending_cmds.append(.{ kind: .set_opacity, f: clamped })
+    }
+
+    /// Enables or disables user window resizing at runtime.
+    + fn set_resizable(on: bool) {
+        this.resizable = on
+        this.pending_cmds.append(.{ kind: .set_resizable, flag: on })
+    }
+
+    /// Shows or hides standard OS titlebar/border chrome at runtime.
+    + fn set_decorated(on: bool) {
+        this.decorated = on
+        this.pending_cmds.append(.{ kind: .set_decorated, flag: on })
+    }
+
+    /// Requests user attention by flashing the taskbar/dock icon.
+    + fn flash(kind: FlashKind (.briefly)) {
+        this.pending_cmds.append(.{ kind: .flash, a: kind.to(i32) })
+    }
+
+    /// Updates the OS taskbar/dock progress bar for this window (`value` in `0.0..=1.0`).
+    + fn set_progress(value: f32, state: TaskbarProgress (.normal)) {
+        let clamped = clamp32(value, 0.0, 1.0)
+        this.progress_state = state
+        this.progress_value = clamped
+        this.pending_cmds.append(.{ kind: .set_progress, a: state.to(i32), f: clamped })
+    }
+
+    /// Clears the OS taskbar/dock progress bar for this window.
+    + fn clear_progress() {
+        this.set_progress(0, .none)
+    }
+
     /// The display currently containing this window, or the primary display.
     + fn display() ?DisplayInfo {
         let list = displays()
@@ -313,7 +389,7 @@ struct ColorTransition {
         each list as d {
             if d.primary : return d
         }
-        return list.get(0) !? null
+        return list.get(0) ! null
     }
 
     /// Hit-tests window chrome regions for frameless/custom-titlebar windows.
@@ -411,7 +487,7 @@ struct ColorTransition {
 
     /// Programmatically scrolls the scroll container with `id` to (`x`, `y`).
     + fn scroll_to(id: String, x: f32, y: f32) bool {
-        let node = this.find(id) ?! return false
+        let node = this.find(id) ?? return false
         let s = node.style
         let inner = node.bounds.inset(scroll_inner_edges(s))
         let max_x = (node.content_w - inner.w).max(0)
@@ -427,7 +503,7 @@ struct ColorTransition {
 
     /// Programmatically scrolls the scroll container with `id` by (`dx`, `dy`).
     + fn scroll_by(id: String, dx: f32, dy: f32) bool {
-        let node = this.find(id) ?! return false
+        let node = this.find(id) ?? return false
         let moved = scroll_by(node, dx, dy)
         if moved {
             this.set_scroll_state(node.key, .{ x: node.scroll_x, y: node.scroll_y })
@@ -438,7 +514,7 @@ struct ColorTransition {
 
     /// Scrolls ancestor scroll containers so the element with `id` is visible in view.
     + fn scroll_into_view(id: String) bool {
-        let target = this.find(id) ?! return false
+        let target = this.find(id) ?? return false
         let tb = target.bounds
         let moved = false
         let p = target.parent
@@ -540,7 +616,7 @@ struct ColorTransition {
         if this.scroll_targets.length == 0 : return
         let done = Array[u64]{}
         each this.scroll_targets as target, key {
-            let cur = this.scroll_state.get(key) !? Point{}
+            let cur = this.scroll_state.get(key) ! Point{}
             let dx = target.x - cur.x
             let dy = target.y - cur.y
             if dx.abs() < 0.5 && dy.abs() < 0.5 {
@@ -658,29 +734,13 @@ struct ColorTransition {
         let sel = s.text_selectable
         if isset(sel) : n.text_selectable = sel
         if s.overflow_x == .scroll || s.overflow_y == .scroll {
-            let st = this.scroll_state.get(n.key) !? Point{}
+            let st = this.scroll_state.get(n.key) ! Point{}
             n.scroll_x = st.x
             n.scroll_y = st.y
         }
         if s.display_none : return
         if s.on_top : this.deferred_nodes.append(n)
         each n.child_nodes as child, i : this.prepare(child, n, i, 0)
-    }
-
-    fn transition_color(key: String, target: Color, seconds: f64) Color {
-        let tr = this.color_transitions.get(key) ! {
-            if this.color_transitions.length >= 1024 : this.color_transitions.clear()
-            this.color_transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds })
-            return target
-        }
-        let cur = color_transition_value(tr, this.time)
-        if tr.to.r != target.r || tr.to.g != target.g || tr.to.b != target.b || tr.to.a != target.a {
-            tr = .{ from: cur, to: target, start: this.time, seconds: seconds }
-            this.color_transitions.set(key, tr)
-            cur = tr.from
-        }
-        if this.time < tr.start + tr.seconds : this.request_frame()
-        return cur
     }
 
     fn save_scroll(n: Div) {
@@ -826,7 +886,7 @@ struct ColorTransition {
 
     fn paint_scrollbar(n: Div, vertical: bool, alpha: f32) {
         if n.style.scrollbar_mode == .hidden : return
-        let thumb = scroll_thumb(n, vertical) ?! return
+        let thumb = scroll_thumb(n, vertical) ?? return
         let hovered = this.hover_keys.has(n.key) || this.bar_drag_key == n.key
         let op: f32 = hovered ? 0.42 : (n.style.scrollbar_mode == .always || n.style.scrollbar_mode == .gutter ? 0.25 : 0.18)
         let color = this.theme.text.fade(op)
@@ -854,7 +914,7 @@ struct ColorTransition {
 
     /// The topmost element at a point in the last frame.
     + fn hit_test(x: f32, y: f32) ?Div {
-        let root = this.tree ?! return null
+        let root = this.tree ?? return null
         let screen = Bounds{ w: this.width, h: this.height }
         let i = this.deferred_nodes.length
         while i > 0 {
@@ -867,13 +927,13 @@ struct ColorTransition {
 
     /// The element with this `id` in the last frame.
     + fn find(id: String) ?Div {
-        let root = this.tree ?! return null
+        let root = this.tree ?? return null
         return find_node(root, id)
     }
 
     /// The bounds of the element with this `id` in the last frame.
     + fn bounds_of(id: String) ?Bounds {
-        let node = this.find(id) ?! return null
+        let node = this.find(id) ?? return null
         return node.bounds
     }
 
@@ -939,7 +999,7 @@ struct ColorTransition {
     }
 
     fn node_by_key(key: u64) ?Div {
-        let root = this.tree ?! return null
+        let root = this.tree ?? return null
         return find_key(root, key)
     }
 
@@ -1073,16 +1133,51 @@ struct ColorTransition {
         }
         let hit = this.hit_test(x, y)
         let e = MouseEvent{ x: x, y: y, button: button, modifiers: modifiers, click_count: this.click_count }
+        let notified_buf = [u64 x 16]{ 0 ... }
+        let notified_len: uint = 0
+        let notified_extra: ?HashSet[u64] = null
         let n = hit
         while isset(n) {
             if n.effective_disabled : break
             let handler = n.on_mouse_up_fn
             if isset(handler) {
+                if notified_len < 16 {
+                    notified_buf[notified_len] = n.key
+                    notified_len++
+                } else {
+                    let s = notified_extra ?? HashSet[u64]{}
+                    s.add(n.key)
+                    notified_extra = s
+                }
                 e.bounds = n.bounds
                 handler(e)
                 if e.stopped : break
             }
             n = n.parent
+        }
+        // Always deliver mouse_up to the pressed node's handler even if the pointer was released outside its bounds.
+        if this.pressed_key != 0 {
+            let pn = this.node_by_key(this.pressed_key)
+            let pe = MouseEvent{ x: x, y: y, button: button, modifiers: modifiers, click_count: this.click_count }
+            while isset(pn) {
+                if pn.effective_disabled : break
+                let handler = pn.on_mouse_up_fn
+                if isset(handler) {
+                    let seen = false
+                    let i: uint = 0
+                    while i < notified_len {
+                        if notified_buf[i] == pn.key { seen = true; break }
+                        i++
+                    }
+                    if !seen && isset(notified_extra) : seen = notified_extra.has(pn.key)
+                    if !seen {
+                        pe.bounds = pn.bounds
+                        handler(pe)
+                    }
+                    break
+                }
+                pn = pn.parent
+            }
         }
         let dragged_text = button == .left && this.end_text_selection()
         let selected_on_click = button == .left && this.click_count >= 2 && this.text_sel.has_selection()
@@ -1151,7 +1246,7 @@ struct ColorTransition {
                 let s = n.style
                 if s.overflow_y == .scroll || s.overflow_x == .scroll {
                     let inner = n.bounds.inset(scroll_inner_edges(s))
-                    let base = this.scroll_targets.get(n.key) !? Point{ x: n.scroll_x, y: n.scroll_y }
+                    let base = this.scroll_targets.get(n.key) ! Point{ x: n.scroll_x, y: n.scroll_y }
                     let nx = s.overflow_x == .scroll ? clamp32(base.x + e.dx, 0, (n.content_w - inner.w).max(0)) : base.x
                     let ny = s.overflow_y == .scroll ? clamp32(base.y + e.dy, 0, (n.content_h - inner.h).max(0)) : base.y
                     if nx != base.x || ny != base.y {
@@ -1244,15 +1339,15 @@ struct ColorTransition {
 
     /// The element whose handle has focus, or the root when none has.
     fn focused_node() ?Div {
-        let root = this.tree ?! return null
-        let fh = this.focused ?! return root
+        let root = this.tree ?? return null
+        let fh = this.focused ?? return root
         return find_focus(root, fh) ?? root
     }
 
     /// Moves the focus to the next (or previous) focusable element in tree order, respecting
     /// any active `focus_trap` container (such as a modal dialog).
     + fn focus_next(forward: bool (true)) {
-        let root = this.tree ?! return
+        let root = this.tree ?? return
         let scope = last_focus_trap(root) ?? root
         let handles = Array[FocusHandle]{}
         collect_focusable(scope, handles)
@@ -1301,7 +1396,7 @@ struct ColorTransition {
 
     fn drag_scrollbar(n: Div, x: f32, y: f32) {
         let inner = n.bounds.inset(n.style.border_widths)
-        let thumb = scroll_thumb(n, this.bar_drag_vertical) ?! return
+        let thumb = scroll_thumb(n, this.bar_drag_vertical) ?? return
         let content_box = n.bounds.inset(scroll_inner_edges(n.style))
         if this.bar_drag_vertical {
             let range = inner.h - thumb.h
@@ -1334,14 +1429,14 @@ struct ColorTransition {
 
     /// Clicks the center of the element with this `id`; false when there is none.
     + fn click_on(id: String) bool {
-        let b = this.bounds_of(id) ?! return false
+        let b = this.bounds_of(id) ?? return false
         this.click(b.x + b.w / 2, b.y + b.h / 2)
         return true
     }
 
     /// Moves the mouse to the center of the element with `id`, then draws a frame.
     + fn hover_on(id: String) bool {
-        let b = this.bounds_of(id) ?! return false
+        let b = this.bounds_of(id) ?? return false
         this.move_to(b.x + b.w / 2, b.y + b.h / 2)
         return true
     }
@@ -1358,7 +1453,7 @@ struct ColorTransition {
 
     /// Right-clicks the center of the element with `id`; false when there is none.
     + fn right_click_on(id: String) bool {
-        let b = this.bounds_of(id) ?! return false
+        let b = this.bounds_of(id) ?? return false
         this.right_click(b.x + b.w / 2, b.y + b.h / 2)
         return true
     }
@@ -1371,7 +1466,7 @@ struct ColorTransition {
 
     /// Double-clicks the center of the element with `id`; false when there is none.
     + fn double_click_on(id: String) bool {
-        let b = this.bounds_of(id) ?! return false
+        let b = this.bounds_of(id) ?? return false
         this.double_click(b.x + b.w / 2, b.y + b.h / 2)
         return true
     }
@@ -1403,7 +1498,7 @@ struct ColorTransition {
 
     /// Scrolls at the center of the element with `id`, then draws a frame.
     + fn scroll_on(id: String, dx: f32, dy: f32) bool {
-        let b = this.bounds_of(id) ?! return false
+        let b = this.bounds_of(id) ?? return false
         this.scroll_at(b.x + b.w / 2, b.y + b.h / 2, dx, dy)
         return true
     }
@@ -1422,8 +1517,8 @@ struct ColorTransition {
 
     /// Drags from the center of `from_id` to the center of `to_id`, then draws a frame.
     + fn drag_between(from_id: String, to_id: String) bool {
-        let a = this.bounds_of(from_id) ?! return false
-        let b = this.bounds_of(to_id) ?! return false
+        let a = this.bounds_of(from_id) ?? return false
+        let b = this.bounds_of(to_id) ?? return false
         this.drag(a.x + a.w / 2, a.y + a.h / 2, b.x + b.w / 2, b.y + b.h / 2)
         return true
     }
@@ -1432,15 +1527,15 @@ struct ColorTransition {
 
     /// Whether the element with `id` (or its focus handle) currently has keyboard focus.
     + fn is_focused(id: String) bool {
-        let node = this.find(id) ?! return false
-        let fh = node.focus_handle ?! return false
+        let node = this.find(id) ?? return false
+        let fh = node.focus_handle ?? return false
         return fh.is_focused()
     }
 
     /// Collects all semantic accessibility nodes from the current tree.
     + fn accessibility_tree() Array[AccessibleNode] {
         let out = Array[AccessibleNode]{}
-        let root = this.tree ?! return out
+        let root = this.tree ?? return out
         collect_accessible(root, out)
         return out
     }
@@ -1595,13 +1690,6 @@ fn collect_node_text(n: Div) String {
 
 fn fade_opt(c: ?Color, a: f32) ?Color {
     return isset(c) ? c.fade(a) : null
-}
-
-fn color_transition_value(tr: ColorTransition, now: f64) Color {
-    if tr.seconds <= 0 || now >= tr.start + tr.seconds : return tr.to
-    let t = ((now - tr.start) / tr.seconds).to(f32)
-    let eased = 1 - (1 - t) * (1 - t) * (1 - t)
-    return tr.from.mix(tr.to, eased)
 }
 
 fn find_node(n: Div, id: String) ?Div {

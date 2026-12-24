@@ -63,9 +63,9 @@ class Dashboard is gui.Render {
         let surnames = Array[String]{ "Lovelace", "Turing", "Hopper", "Torvalds", "Hamilton", "Ritchie", "Liskov", "Thompson", "Allen", "Backus" }
         let countries = COUNTRIES.split(",")
         each 0 .. 5000 as i {
-            let name = (names.get((this.random() * 10).to(uint)) !? "Ada") + " " + (surnames.get((this.random() * 10).to(uint)) !? "Lovelace")
+            let name = (names.get((this.random() * 10).to(uint)) ! "Ada") + " " + (surnames.get((this.random() * 10).to(uint)) ! "Lovelace")
             this.orders.append(Order{
-                id: 10000 + i, customer: name, country: countries.get((this.random() * 8).to(uint)) !? "",
+                id: 10000 + i, customer: name, country: countries.get((this.random() * 8).to(uint)) ! "",
                 amount: 20 + this.random() * this.random() * 900, status: (this.random() * 4).to(uint), day: (this.random() * 30).to(uint)
             })
         }
@@ -74,7 +74,7 @@ class Dashboard is gui.Render {
 
     fn tick() {
         // New numbers: the charts and counters ease to them
-        let last = this.revenue.last() !? 5000
+        let last = this.revenue.last() ! 5000
         this.revenue.remove(0)
         this.revenue.append((last + (this.random() - 0.45) * 1400).max(1500))
         this.visitors += (this.random() * 140).to(int).to(f32)
@@ -205,12 +205,12 @@ class Dashboard is gui.Render {
                 p.triangle(prev, .{ x: prev.x, y: bottom }, .{ x: pt.x, y: bottom }, accent.opacity(0.14))
             }
             p.polyline(points, accent, 2.5)
-            let hp = points.get(hover.max(0).to(uint)) !? null
+            let hp = points.get(hover.max(0).to(uint)) ! null
             if hover >= 0 && isset(hp) {
                 p.line(hp.x, b.y, hp.x, bottom, grid_color, 1)
                 p.circle(hp.x, hp.y, 5, accent)
                 p.ring(hp.x, hp.y, 7, surface, 2)
-                let label = "€ " + group(values.get(hover.to(uint)) !? 0)
+                let label = "€ " + group(values.get(hover.to(uint)) ! 0)
                 let lw = p.text_width(label, 12) + 16
                 let bx = (hp.x - lw / 2).max(b.x).min(b.right - lw)
                 p.fill(.{ x: bx, y: hp.y - 40, w: lw, h: 26 }, surface, 6)
@@ -238,7 +238,7 @@ class Dashboard is gui.Render {
         let counts = Array[f32]{ 0, 0, 0, 0 }
         let days = this.days()
         each this.orders as o {
-            if o.day < days : counts.set(o.status, (counts.get(o.status) !? 0) + 1) _
+            if o.day < days : counts.set(o.status, (counts.get(o.status) ! 0) + 1) _
         }
         let colors = Array[gui.Color]{ gui.rgb(0x22c55e), gui.rgb(0xf59e0b), gui.rgb(0xef4444), gui.rgb(0x6366f1) }
         let total: f32 = 0
@@ -255,7 +255,7 @@ class Dashboard is gui.Render {
             each shares as share, i {
                 let sweep = share * 360
                 let thick: f32 = i.to(int) == hover ? 22 : 16
-                p.arc(c.x, c.y, r, angle + 1.5, angle + sweep - 1.5, colors.get(i) !? muted, thick)
+                p.arc(c.x, c.y, r, angle + 1.5, angle + sweep - 1.5, colors.get(i) ! muted, thick)
                 angle += sweep
             }
             let label = group(total)
@@ -267,9 +267,9 @@ class Dashboard is gui.Render {
             legend.child(gui.div().flex().items_center().gap(8).px(6).h(26).rounded(t.radius)
                 .hover(fn(s) { s.bg(t.elevated) })
                 .on_mouse_move(fn(e) { this.hover_bar = i.to(int) })
-                .child(gui.div().size(10).rounded(3).bg(colors.get(i) !? t.muted))
+                .child(gui.div().size(10).rounded(3).bg(colors.get(i) ! t.muted))
                 .child(gui.div().flex_1().child(name))
-                .child(gui.div().text_color(t.muted).child("%{((shares.get(i) !? 0) * 100).to_string(1)}%")))
+                .child(gui.div().text_color(t.muted).child("%{((shares.get(i) ! 0) * 100).to_string(1)}%")))
         }
         return gui.card(win).h(300).gap(8)
             .on_mouse_move(fn(e) {
@@ -311,7 +311,7 @@ class Dashboard is gui.Render {
                 })
                 .child(name.upper())
                 .when(this.sort_column == i, fn(d) { d.text_color(t.text).child(gui.icon(this.sort_down ? gui.Icon.chevron_down : gui.Icon.chevron_up, 12)) })
-            let w = widths.get(i) !? 0
+            let w = widths.get(i) ! 0
             if w > 0 : cell.w(w).flex_shrink_0() else : cell.flex_1()
             if i == 3 : cell.justify_end().pr(24)
             head.child(cell)
@@ -319,7 +319,7 @@ class Dashboard is gui.Render {
         let status_colors = Array[gui.Color]{ gui.rgb(0x22c55e), gui.rgb(0xf59e0b), gui.rgb(0xef4444), gui.rgb(0x6366f1) }
         let statuses = STATUSES.split(",")
         let list = gui.uniform_list(win, "orders", rows.length, 40, fn(i) {
-            let o = rows.get(i) !? null
+            let o = rows.get(i) ! null
             if !isset(o) : return gui.div()
             return gui.div().flex().items_center().px(12).border_b(1).border_color(t.border.opacity(0.5))
                 .hover(fn(s) { s.bg(t.elevated) })
@@ -329,7 +329,7 @@ class Dashboard is gui.Render {
                     .child(gui.div().truncate().child(o.customer)))
                 .child(gui.div().w(140).flex_shrink_0().child(o.country))
                 .child(gui.div().w(110).flex_shrink_0().text_right().pr(24).font_medium().child("€ " + o.amount.to_string(2)))
-                .child(gui.div().w(110).flex_shrink_0().items_start().child(gui.badge(statuses.get(o.status) !? "", status_colors.get(o.status) !? t.muted)))
+                .child(gui.div().w(110).flex_shrink_0().items_start().child(gui.badge(statuses.get(o.status) ! "", status_colors.get(o.status) ! t.muted)))
         }).h(400)
         return gui.card(win).p(0).gap(0)
             .child(gui.div().flex().items_center().gap(12).p(16)

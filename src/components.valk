@@ -24,6 +24,27 @@
         .active(fn(s) { s.bg(bg.darken(0.1)) }), label, icon)
 }
 
+/// A button in the danger color, for destructive actions.
++ fn button_danger(win: Window, label: String, icon: ?Icon (null)) Div {
+    let t = win.theme
+    let bg = t.danger
+    return button_content(div().flex().center().gap(6).h(round32(32 * t.density)).px(14).rounded(t.radius).bg(bg)
+        .text_color(white()).font_medium().whitespace_nowrap()
+        .selectable(false).cursor_pointer().role(.button)
+        .hover(fn(s) { s.bg(bg.lighten(0.1)) })
+        .active(fn(s) { s.bg(bg.darken(0.1)) }), label, icon)
+}
+
+/// A subtle borderless button for toolbars and secondary actions.
++ fn button_ghost(win: Window, label: String, icon: ?Icon (null)) Div {
+    let t = win.theme
+    return button_content(div().flex().center().gap(6).h(round32(32 * t.density)).px(12).rounded(t.radius)
+        .text_color(t.text).font_medium().whitespace_nowrap()
+        .selectable(false).cursor_pointer().role(.button)
+        .hover(fn(s) { s.bg(t.elevated) })
+        .active(fn(s) { s.bg(t.border) }), label, icon)
+}
+
 /// A square button with only an icon; give it a `tooltip`.
 + fn icon_button(win: Window, name: Icon, size: f32 (32)) Div {
     let t = win.theme
@@ -39,13 +60,17 @@ fn button_content(d: Div, label: String, ic: ?Icon) Div {
     return d
 }
 
-/// A checkbox with a label. Toggle your state in `on_click`.
-+ fn checkbox(win: Window, checked: bool, label: String) Div {
+/// A checkbox with a label and optional `indeterminate` (mixed) state. Toggle your state in `on_click`.
++ fn checkbox(win: Window, checked: bool, label: String, indeterminate: bool (false)) Div {
     let t = win.theme
     let accent = t.accent
     let check_color = t.accent_text
     let mark = div().size(16).rounded(4).border(1).flex_shrink_0()
-    if checked {
+    if indeterminate {
+        mark.bg(accent).border_color(accent).child(canvas(fn(p, b) {
+            p.line(b.x + 3.5, b.y + 8, b.x + 12.5, b.y + 8, check_color, 2)
+        }).size_full())
+    } else if checked {
         mark.bg(accent).border_color(accent).child(canvas(fn(p, b) {
             p.line(b.x + 3.5, b.y + 8, b.x + 6.5, b.y + 11, check_color, 2)
             p.line(b.x + 6.5, b.y + 11, b.x + 12.5, b.y + 4.5, check_color, 2)
@@ -94,12 +119,89 @@ fn button_content(d: Div, label: String, ic: ?Icon) Div {
         }).size_full())
 }
 
+/// A dual-thumb horizontal range slider for `(low, high)` in `0..=1`. `on_change` receives
+/// the updated `(low, high)` pair as either handle is clicked or dragged.
++ fn range_slider(win: Window, low: f32, high: f32, on_change: fn(f32, f32)()) Div {
+    let t = win.theme
+    let lo = clamp32(low, 0, 1)
+    let hi = clamp32(high, lo, 1)
+    let accent = t.accent
+    let track = t.elevated
+    let active_thumb = Array[int]{ 0 } // 0 = none, 1 = low, 2 = high
+    let update = fn(e: MouseEvent, pick: bool) {
+        let b = e.bounds
+        if b.w <= 16 : return
+        let pos = clamp32((e.x - b.x - 8) / (b.w - 16), 0, 1)
+        if pick || active_thumb[0] == 0 {
+            let d_lo = (pos - lo).abs()
+            let d_hi = (pos - hi).abs()
+            active_thumb[0] = d_lo <= d_hi ? 1 : 2
+        }
+        if active_thumb[0] == 1 {
+            on_change(pos.min(hi), hi)
+        } else {
+            on_change(lo, pos.max(lo))
+        }
+    }
+    return div().h(20).cursor_pointer().role(.slider).aria_value(lo)
+        .on_mouse_down(fn(e) { update(e, true) })
+        .on_drag(fn(e) { update(e, false) })
+        .child(canvas(fn(p, b) {
+            let cy = b.y + b.h / 2
+            let x0 = b.x + 8
+            let w = b.w - 16
+            let x_lo = x0 + w * lo
+            let x_hi = x0 + w * hi
+            p.fill(.{ x: x0, y: cy - 2, w: w, h: 4 }, track, 2)
+            p.fill(.{ x: x_lo, y: cy - 2, w: (x_hi - x_lo).max(0), h: 4 }, accent, 2)
+            p.circle(x_lo, cy, 8, white())
+            p.ring(x_lo, cy, 8, accent, 2)
+            p.circle(x_hi, cy, 8, white())
+            p.ring(x_hi, cy, 8, accent, 2)
+        }).size_full())
+}
+
 /// A bar filled to `value` (0 to 1).
 + fn progress(win: Window, value: f32) Div {
     let t = win.theme
     let v = clamp32(value, 0, 1)
     return div().h(6).rounded_full().bg(t.elevated).overflow_hidden().flex().role(.progressbar).aria_value(v)
         .child(div().w_frac(v).rounded_full().bg(t.accent))
+}
+
+/// An animated indeterminate progress bar for tasks with unknown duration.
++ fn progress_indeterminate(win: Window) Div {
+    win.request_frame()
+    let t = win.theme
+    let accent = t.accent
+    let track = t.elevated
+    let phase = ((win.time * 0.75) % 1.0).to(f32)
+    return div().h(6).rounded_full().overflow_hidden().role(.progressbar)
+        .child(canvas(fn(p, b) {
+            p.fill(b, track, b.h * 0.5)
+            let bar_w = b.w * 0.35
+            let x = b.x - bar_w + (b.w + bar_w) * phase
+            let x0 = x.max(b.x)
+            let x1 = (x + bar_w).min(b.right)
+            if x1 > x0 : p.fill(.{ x: x0, y: b.y, w: x1 - x0, h: b.h }, accent, b.h * 0.5)
+        }).size_full())
+}
+
+/// A removable pill tag / chip with an optional close button and accent color.
++ fn tag(win: Window, label: String, on_remove: ?fn()() (null), color: ?Color (null)) Div {
+    let t = win.theme
+    let c = color ?? t.accent
+    let pill = div().px(8).h(22).flex().items_center().gap(4).rounded_full()
+        .bg(c.opacity(0.18)).text_color(c).text_xs().font_medium().whitespace_nowrap().flex_shrink_0()
+        .child(label)
+    if isset(on_remove) {
+        let rm = on_remove
+        pill.child(icon(.x, 11).cursor_pointer().on_click(fn(e) {
+            rm()
+            e.stop_propagation()
+        }))
+    }
+    return pill
 }
 
 /// A thin line between sections.

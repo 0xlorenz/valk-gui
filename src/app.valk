@@ -37,7 +37,8 @@ class ManagedWindow {
         }
         this.win.maximized = this.sdl_win.is_maximized()
         this.win.minimized = this.sdl_win.is_minimized()
-        this.win.fullscreen = (this.sdl_win.flags() & sdl.WINDOW_FULLSCREEN) != 0
+        this.win.hidden = this.sdl_win.is_hidden()
+        this.win.fullscreen = this.sdl_win.is_fullscreen()
         let on_close = this.options.on_close
         if isset(on_close) : on_close(this.win)
         let g = this.gpu
@@ -82,20 +83,24 @@ class ManagedWindow {
         this.drain_pending() ! throw .init
         if this.managed.length == 0 : return
 
+        let ev = sdl.Event{}
         while !this.quit_all && this.managed.length > 0 {
             this.drain_pending() _
             let now_ns = sdl.get_ticks_ns()
             let now = (now_ns - start_ns).to(f64) / 1000000000.0
 
             // Drain SDL events and route each event to its target window by window_id
-            while true {
-                let ev = sdl.poll_event() ?! break
+            while sdl.poll_event_into(&ev) {
                 this.dispatch_event(ev)
             }
             if this.quit_all : break
 
+            poll_trays()
+            if this.quit_all : break
+
             let any_changed = false
             let any_busy = false
+            let any_hidden = false
             let next_due = INF
             let to_close = Array[ManagedWindow]{}
 
@@ -111,6 +116,7 @@ class ManagedWindow {
                     mw.need_draw = true
                 }
                 if mw.win.tick() : mw.need_draw = true
+                if mw.win.hidden : any_hidden = true
                 if mw.win.title_changed {
                     mw.sdl_win.set_title(mw.win.title)
                     mw.win.title_changed = false
@@ -163,11 +169,16 @@ class ManagedWindow {
                     mw.need_draw = true
                 }
                 if mw.need_draw || mw.win.frame_requested || mw.win.dirty {
-                    any_changed = true
                     mw.need_draw = false
                     mw.win.frame_requested = false
+                    if mw.win.hidden && mw.warmup == 0 {
+                        mw.win.dirty = false
+                        continue
+                    }
+                    any_changed = true
                     let fstart = sdl.get_ticks_ns()
                     mw.win.draw()
+                    if mw.win.hidden : continue
                     if mw.win.window_focused : mw.input.set_cursor(mw.win.cursor)
                     let g = mw.gpu
                     if isset(g) && g.supports_scene(mw.win.scene) {
@@ -191,7 +202,7 @@ class ManagedWindow {
                     }
                     if recreate {
                         if isset(cur_t) : cur_t.destroy()
-                        let nt = mw.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .streaming, mw.canvas.width, mw.canvas.height) !? null
+                        let nt = mw.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .streaming, mw.canvas.width, mw.canvas.height) ! null
                         if isset(nt) {
                             nt.set_scale_mode(.nearest)
                             nt.set_blend_mode(sdl.BLENDMODE_NONE)
@@ -219,21 +230,23 @@ class ManagedWindow {
             }
             if this.managed.length == 0 : break
             if !isset(active_sdl_window_ptr) {
-                let first = this.managed.get(0) !? null
+                let first = this.managed.get(0) ! null
                 if isset(first) : active_sdl_window_ptr = first.raw_win
             }
 
             if !any_changed && this.pending.length == 0 {
-                let ev: ?sdl.Event = null
+                let has_tray = has_active_trays()
+                let got = false
                 if any_busy {
                     let wait_ms = compute_wait_ms(next_due, now)
-                    ev = sdl.wait_event_timeout(wait_ms)
-                } else if isset(active_file_dialog) {
-                    ev = sdl.wait_event_timeout(50)
+                    if has_tray || any_hidden : wait_ms = wait_ms.min(50)
+                    got = sdl.wait_event_timeout_into(&ev, wait_ms)
+                } else if isset(active_file_dialog) || has_tray || any_hidden {
+                    got = sdl.wait_event_timeout_into(&ev, 50)
                 } else {
-                    ev = sdl.wait_event()
+                    got = sdl.wait_event_into(&ev)
                 }
-                if isset(ev) : this.dispatch_event(ev)
+                if got : this.dispatch_event(ev)
             }
         }
 
@@ -243,9 +256,10 @@ class ManagedWindow {
     }
 
     - fn drain_pending() !InitError {
-        while this.pending.length > 0 {
-            let spec = this.pending.get(0) ! break
-            this.pending.remove(0)
+        if this.pending.length == 0 : return
+        let queue = this.pending
+        this.pending = Array[PendingWindowSpec]{}
+        each queue as spec {
             let mw = create_managed_window(spec.root, spec.options) !>
             this.managed.append(mw)
             this.windows.append(mw.win)
@@ -270,7 +284,7 @@ class ManagedWindow {
             return
         }
         let wid = event_window_id(ev)
-        let target = wid != 0 ? this.find_by_sdl_id(wid) : this.managed.get(0) !? null
+        let target = wid != 0 ? this.find_by_sdl_id(wid) : this.managed.get(0) ! null
         if !isset(target) : return
         if t == sdl.EVENT_WINDOW_FOCUS_GAINED {
             active_sdl_window_ptr = target.raw_win
@@ -309,6 +323,7 @@ fn create_managed_window(root: Render, options: WindowOptions) ManagedWindow !In
 
     let sdl_win = sdl.Window.create(options.title, options.width, options.height, flags) ! throw .init
     apply_window_icon(sdl_win, options)
+    if options.opacity < 1.0 : sdl_win.set_opacity(clamp32(options.opacity, 0.0, 1.0))
     sdl_win.set_minimum_size(options.min_width, options.min_height)
     if options.max_width > 0 && options.max_height > 0 : sdl_win.set_maximum_size(options.max_width, options.max_height)
     let ox = options.x
@@ -319,7 +334,7 @@ fn create_managed_window(root: Render, options: WindowOptions) ManagedWindow !In
         else if options.maximized && options.resizable : sdl_win.maximize()
         sdl_win.raise()
     }
-    let ren_opt = sdl.Renderer.create(sdl_win) !? null
+    let ren_opt = sdl.Renderer.create(sdl_win) ! null
     let ren = ren_opt ?? (sdl.Renderer.create(sdl_win, "software") ! {
         sdl_win.destroy()
         throw .init
@@ -353,9 +368,12 @@ fn create_managed_window(root: Render, options: WindowOptions) ManagedWindow !In
     win.max_width = options.max_width
     win.max_height = options.max_height
     win.always_on_top = options.always_on_top
+    win.resizable = options.resizable
+    win.opacity = clamp32(options.opacity, 0.0, 1.0)
     win.maximized = sdl_win.is_maximized()
     win.minimized = sdl_win.is_minimized()
-    win.fullscreen = (sdl_win.flags() & sdl.WINDOW_FULLSCREEN) != 0
+    win.hidden = sdl_win.is_hidden()
+    win.fullscreen = sdl_win.is_fullscreen()
     win.display_id = sdl_win.display_id()
     win.normal_width = (options.maximized || options.fullscreen) ? options.width.to(f32) : lw.to(f32)
     win.normal_height = (options.maximized || options.fullscreen) ? options.height.to(f32) : lh.to(f32)
@@ -375,8 +393,7 @@ fn create_managed_window(root: Render, options: WindowOptions) ManagedWindow !In
     active_sdl_window_ptr = raw_win
     if !options.decorated && isset(raw_win) {
         hit_test_windows.set(raw_win.@cast(uint), win)
-        @unsafe
-        SDL_SetWindowHitTest(raw_win, sdl_window_hit_test_cb, null)
+        @unsafe : SDL_SetWindowHitTest(raw_win, sdl_window_hit_test_cb, null)
     }
     return ManagedWindow{
         sdl_win: sdl_win, sdl_id: sdl_win.id(), raw_win: raw_win, ren: ren, gpu: gpu, canvas: canvas,

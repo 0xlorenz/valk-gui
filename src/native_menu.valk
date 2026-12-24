@@ -96,103 +96,110 @@ extern fn objc_registerClassPair(cls: ?ptr) void;
 global mac_menu_target: ?ptr (null)
 
 fn mac_sel(name: String) ?ptr {
-    @unsafe
-    return sel_registerName(name.data_cstring)
+    @unsafe : return sel_registerName(name.data_cstring)
 }
 
 fn mac_cls(name: String) ?ptr {
-    @unsafe
-    return objc_getClass(name.data_cstring)
+    @unsafe : return objc_getClass(name.data_cstring)
 }
 
 fn msg0(obj: ?ptr, sel: ?ptr) ?ptr {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)(?ptr))
-    return f(obj, sel)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)(?ptr))
+        return f(obj, sel)
+    }
 }
 
 fn msg0_void(obj: ?ptr, sel: ?ptr) {
     if !isset(obj) : return
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)())
-    f(obj, sel)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)())
+        f(obj, sel)
+    }
 }
 
 fn msg1_ptr(obj: ?ptr, sel: ?ptr, a: ?ptr) ?ptr {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr)(?ptr))
-    return f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr)(?ptr))
+        return f(obj, sel, a)
+    }
 }
 
 fn msg1_cstr(obj: ?ptr, sel: ?ptr, a: cstring) ?ptr {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, cstring)(?ptr))
-    return f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, cstring)(?ptr))
+        return f(obj, sel, a)
+    }
 }
 
 fn msg1_void_ptr(obj: ?ptr, sel: ?ptr, a: ?ptr) {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr)())
-    f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr)())
+        f(obj, sel, a)
+    }
 }
 
 fn msg1_void_i64(obj: ?ptr, sel: ?ptr, a: i64) {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, i64)())
-    f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, i64)())
+        f(obj, sel, a)
+    }
 }
 
 fn msg1_void_u64(obj: ?ptr, sel: ?ptr, a: u64) {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, u64)())
-    f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, u64)())
+        f(obj, sel, a)
+    }
 }
 
 fn msg1_void_bool(obj: ?ptr, sel: ?ptr, a: bool) {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, bool)())
-    f(obj, sel, a)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, bool)())
+        f(obj, sel, a)
+    }
 }
 
 fn msg0_i64(obj: ?ptr, sel: ?ptr) i64 {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)(i64))
-    return f(obj, sel)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr)(i64))
+        return f(obj, sel)
+    }
 }
 
 fn msg3_ptr(obj: ?ptr, sel: ?ptr, a: ?ptr, b: ?ptr, c: ?ptr) ?ptr {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr, ?ptr, ?ptr)(?ptr))
-    return f(obj, sel, a, b, c)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr, ?ptr, ?ptr)(?ptr))
+        return f(obj, sel, a, b, c)
+    }
 }
 
 fn ns_string(s: String) ?ptr {
-    @unsafe
-    return msg1_cstr(mac_cls("NSString"), mac_sel("stringWithUTF8String:"), s.data_cstring)
+    @unsafe : return msg1_cstr(mac_cls("NSString"), mac_sel("stringWithUTF8String:"), s.data_cstring)
 }
 
 fn mac_menu_dispatch(self: ?ptr, _cmd: ?ptr, sender: ?ptr) {
     if !isset(sender) : return
-    let tag = msg0_i64(sender, mac_sel("tag")).to(int)
+    let tag = { @unsafe : <- msg0_i64(sender, mac_sel("tag")).to(int) }
     let cb = native_menu_callbacks.get(tag) ! return
     cb()
 }
 
 fn ensure_mac_target() ?ptr {
     if isset(mac_menu_target) : return mac_menu_target
-    let cls = mac_cls("ValkGuiMenuTarget")
-    if !isset(cls) {
-        let base = mac_cls("NSObject")
-        @unsafe
-        cls = objc_allocateClassPair(base, "ValkGuiMenuTarget".data_cstring, 0)
-        if isset(cls) {
-            @unsafe
-            class_addMethod(cls, mac_sel("onMenuItem:"), mac_menu_dispatch.@cast(?ptr), "v@:@".data_cstring)
-            objc_registerClassPair(cls)
+    @unsafe {
+        let cls = mac_cls("ValkGuiMenuTarget")
+        if !isset(cls) {
+            let base = mac_cls("NSObject")
+            cls = objc_allocateClassPair(base, "ValkGuiMenuTarget".data_cstring, 0)
+            if isset(cls) {
+                class_addMethod(cls, mac_sel("onMenuItem:"), mac_menu_dispatch.@cast(?ptr), "v@:@".data_cstring)
+                objc_registerClassPair(cls)
+            }
         }
-    }
-    if isset(cls) {
-        mac_menu_target = msg0(msg0(cls, mac_sel("alloc")), mac_sel("init"))
+        if isset(cls) {
+            mac_menu_target = msg0(msg0(cls, mac_sel("alloc")), mac_sel("init"))
+        }
     }
     return mac_menu_target
 }
@@ -202,76 +209,78 @@ fn ensure_mac_target() ?ptr {
 /// Returns `true` when installed natively, or `false` on platforms that use an in-window `MenuBar`.
 + fn set_app_menu(menus: Array[AppMenu]) bool {
     #if OS == "macos"
-    let ns_app = msg0(mac_cls("NSApplication"), mac_sel("sharedApplication"))
-    if !isset(ns_app) : return false
-    let target = ensure_mac_target()
-    native_menu_callbacks.clear()
-    next_native_menu_id = 1
+    @unsafe {
+        let ns_app = msg0(mac_cls("NSApplication"), mac_sel("sharedApplication"))
+        if !isset(ns_app) : return false
+        let target = ensure_mac_target()
+        native_menu_callbacks.clear()
+        next_native_menu_id = 1
 
-    let main_menu = msg1_ptr(msg0(mac_cls("NSMenu"), mac_sel("alloc")), mac_sel("initWithTitle:"), ns_string(""))
-    let sel_add = mac_sel("addItem:")
-    let sel_sub = mac_sel("setSubmenu:")
-    let sel_alloc = mac_sel("alloc")
-    let sel_retain = mac_sel("retain")
-    let sel_release = mac_sel("release")
-    let sel_init_title = mac_sel("initWithTitle:")
-    let sel_init_item = mac_sel("initWithTitle:action:keyEquivalent:")
-    let sel_sep = mac_sel("separatorItem")
-    let sel_target = mac_sel("setTarget:")
-    let sel_tag = mac_sel("setTag:")
-    let sel_enabled = mac_sel("setEnabled:")
-    let sel_mod = mac_sel("setKeyEquivalentModifierMask:")
-    let sel_action = mac_sel("onMenuItem:")
-    let cls_menu = mac_cls("NSMenu")
-    let cls_item = mac_cls("NSMenuItem")
+        let main_menu = msg1_ptr(msg0(mac_cls("NSMenu"), mac_sel("alloc")), mac_sel("initWithTitle:"), ns_string(""))
+        let sel_add = mac_sel("addItem:")
+        let sel_sub = mac_sel("setSubmenu:")
+        let sel_alloc = mac_sel("alloc")
+        let sel_retain = mac_sel("retain")
+        let sel_release = mac_sel("release")
+        let sel_init_title = mac_sel("initWithTitle:")
+        let sel_init_item = mac_sel("initWithTitle:action:keyEquivalent:")
+        let sel_sep = mac_sel("separatorItem")
+        let sel_target = mac_sel("setTarget:")
+        let sel_tag = mac_sel("setTag:")
+        let sel_enabled = mac_sel("setEnabled:")
+        let sel_mod = mac_sel("setKeyEquivalentModifierMask:")
+        let sel_action = mac_sel("onMenuItem:")
+        let cls_menu = mac_cls("NSMenu")
+        let cls_item = mac_cls("NSMenuItem")
 
-    // Preserve the macOS application menu (first slot) if one already exists
-    let cur_main = msg0(ns_app, mac_sel("mainMenu"))
-    if isset(cur_main) {
-        let count = msg0_i64(cur_main, mac_sel("numberOfItems"))
-        if count > 0 {
-            let app_item = msg1_ptr(cur_main, mac_sel("itemAtIndex:"), null)
-            if isset(app_item) {
-                msg0(app_item, sel_retain)
-                msg1_void_ptr(cur_main, mac_sel("removeItemAtIndex:"), null)
-                msg1_void_ptr(main_menu, sel_add, app_item)
-                msg0_void(app_item, sel_release)
+        // Preserve the macOS application menu (first slot) if one already exists
+        let cur_main = msg0(ns_app, mac_sel("mainMenu"))
+        if isset(cur_main) {
+            let count = msg0_i64(cur_main, mac_sel("numberOfItems"))
+            if count > 0 {
+                let app_item = msg1_ptr(cur_main, mac_sel("itemAtIndex:"), null)
+                if isset(app_item) {
+                    msg0(app_item, sel_retain)
+                    msg1_void_ptr(cur_main, mac_sel("removeItemAtIndex:"), null)
+                    msg1_void_ptr(main_menu, sel_add, app_item)
+                    msg0_void(app_item, sel_release)
+                }
             }
         }
-    }
 
-    each menus as m {
-        let top_item = msg3_ptr(msg0(cls_item, sel_alloc), sel_init_item, ns_string(m.title), null, ns_string(""))
-        let sub = msg1_ptr(msg0(cls_menu, sel_alloc), sel_init_title, ns_string(m.title))
-        msg1_void_bool(sub, mac_sel("setAutoenablesItems:"), false)
-        each m.items as entry {
-            if entry.separator {
-                msg1_void_ptr(sub, sel_add, msg0(cls_item, sel_sep))
-                continue
+        each menus as m {
+            let top_item = msg3_ptr(msg0(cls_item, sel_alloc), sel_init_item, ns_string(m.title), null, ns_string(""))
+            let sub = msg1_ptr(msg0(cls_menu, sel_alloc), sel_init_title, ns_string(m.title))
+            msg1_void_bool(sub, mac_sel("setAutoenablesItems:"), false)
+            each m.items as entry {
+                if entry.separator {
+                    msg1_void_ptr(sub, sel_add, msg0(cls_item, sel_sep))
+                    continue
+                }
+                let ke, mask = parse_menu_shortcut(entry.shortcut)
+                let mi = msg3_ptr(msg0(cls_item, sel_alloc), sel_init_item, ns_string(entry.label), sel_action, ns_string(ke))
+                if mask != 0 : msg1_void_u64(mi, sel_mod, mask)
+                msg1_void_bool(mi, sel_enabled, !entry.disabled)
+                let act = entry.action
+                if isset(act) && isset(target) {
+                    let id = next_native_menu_id
+                    next_native_menu_id++
+                    native_menu_callbacks.set(id, act)
+                    msg1_void_i64(mi, sel_tag, id.to(i64))
+                    msg1_void_ptr(mi, sel_target, target)
+                }
+                msg1_void_ptr(sub, sel_add, mi)
+                msg0_void(mi, sel_release)
             }
-            let ke, mask = parse_menu_shortcut(entry.shortcut)
-            let mi = msg3_ptr(msg0(cls_item, sel_alloc), sel_init_item, ns_string(entry.label), sel_action, ns_string(ke))
-            if mask != 0 : msg1_void_u64(mi, sel_mod, mask)
-            msg1_void_bool(mi, sel_enabled, !entry.disabled)
-            let act = entry.action
-            if isset(act) && isset(target) {
-                let id = next_native_menu_id
-                next_native_menu_id++
-                native_menu_callbacks.set(id, act)
-                msg1_void_i64(mi, sel_tag, id.to(i64))
-                msg1_void_ptr(mi, sel_target, target)
-            }
-            msg1_void_ptr(sub, sel_add, mi)
-            msg0_void(mi, sel_release)
+            msg1_void_ptr(top_item, sel_sub, sub)
+            msg0_void(sub, sel_release)
+            msg1_void_ptr(main_menu, sel_add, top_item)
+            msg0_void(top_item, sel_release)
         }
-        msg1_void_ptr(top_item, sel_sub, sub)
-        msg0_void(sub, sel_release)
-        msg1_void_ptr(main_menu, sel_add, top_item)
-        msg0_void(top_item, sel_release)
-    }
 
-    msg1_void_ptr(ns_app, mac_sel("setMainMenu:"), main_menu)
-    msg0_void(main_menu, sel_release)
+        msg1_void_ptr(ns_app, mac_sel("setMainMenu:"), main_menu)
+        msg0_void(main_menu, sel_release)
+    }
     return true
     #else
     let _ = menus.length

@@ -18,6 +18,10 @@
     + read_only: bool (false)
     /// Maximum length in Unicode characters (0 means unlimited).
     + max_length: uint (0)
+    /// Optional leading icon inside the input box (e.g. `.search`).
+    + leading_icon: ?Icon (null)
+    /// Shows a clear button when non-empty (and editable).
+    + clearable: bool (false)
     /// The text size; the theme's when unset.
     + font_size: ?f32 (null)
     /// The caret position as a byte offset.
@@ -66,7 +70,7 @@
         let fh = this.focus_handle(win)
         this.size = this.font_size ?? theme.font_size
         let focused = fh.is_focused()
-        return div().h(round32(this.size * 2.3)).px(10).flex().items_center()
+        let box = div().h(round32(this.size * 2.3)).px(10).flex().items_center().gap(6)
             .bg(theme.surface).border(1).border_color(focused ? theme.accent : theme.border).rounded(theme.radius)
             .cursor_text().role(.textbox).aria_label(this.placeholder).disabled(this.disabled)
             .track_focus(fh)
@@ -79,7 +83,11 @@
                 this.key(win, e)
             })
             .on_input(fn(t) { this.insert(t) })
-            .child(canvas(fn(p, b) { this.paint(win, p, b) }).flex_1().h_full()
+        let lead = this.leading_icon
+        if isset(lead) {
+            box.child(icon(lead, 15).text_color(theme.muted).flex_shrink_0())
+        }
+        box.child(canvas(fn(p, b) { this.paint(win, p, b) }).flex_1().h_full()
                 .on_mouse_down(fn(e) {
                     if e.button == .middle {
                         let sel = win.primary_selection()
@@ -98,6 +106,17 @@
                     }
                 })
                 .on_drag(fn(e) { this.cursor = this.index_at(win, e.local_x + this.scroll) }))
+        if this.clearable && this.text.length > 0 && !this.read_only && !this.disabled {
+            box.child(div().size(18).rounded_full().center().cursor_pointer().text_color(theme.muted).flex_shrink_0()
+                .hover(fn(s) { s.bg(theme.elevated).text_color(theme.text) })
+                .on_click(fn(e) {
+                    this.select_all()
+                    this.insert("")
+                    e.stop_propagation()
+                })
+                .child(icon(.x, 12)))
+        }
+        return box
     }
 
     - fn shown() String {
@@ -313,7 +332,7 @@ fn is_word_byte(b: u8) bool {
 
 /// Binary-searches UTF-8 boundaries in `[start, limit]` for the byte offset whose measured width
 /// is closest to `target_x` in O(log N) measurements.
-fn find_boundary_at_x(text: String, start: uint, limit: uint, target_x: f32, measure: fn(uint)(f32)) uint {
+fn find_boundary_at_x(text: String, start: uint, limit: uint, target_x: f32, measure: local fn(uint)(f32)) uint {
     if target_x <= 0 || start >= limit : return start
     let lim = limit.min(text.length)
     if measure(lim) <= target_x : return lim

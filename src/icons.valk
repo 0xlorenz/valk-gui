@@ -57,7 +57,7 @@
         let points = Array[Point]{}
         let i: uint = 0
         while i + 1 < coords.length {
-            points.append(pt(coords.get(i) !? 0, coords.get(i + 1) !? 0))
+            points.append(pt(coords.get(i) ! 0, coords.get(i + 1) ! 0))
             i += 2
         }
         p.polyline(points, color, w)

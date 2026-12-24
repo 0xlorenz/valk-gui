@@ -46,7 +46,7 @@ class Gallery is gui.Render {
         }
         let body = gui.div().flex_1().p(20).gap(16).overflow_y_scroll().id("body")
             .child(gui.tabs(win, "tabs", .{ "Controls", "Icons", "Text" }, this.tab, fn(i) { this.tab = i }))
-            .child(pages.get(this.tab) !? gui.div())
+            .child(pages.get(this.tab) ! gui.div())
 
         let root = gui.div().size_full().bg(t.background).text_color(t.text)
             .on_mouse_down(fn(e) {
@@ -149,7 +149,7 @@ class Gallery is gui.Render {
         let colors = Array[u32]{ 0xf97316, 0x8b5cf6, 0x10b981, 0x3b82f6 }
         each Array[String]{ "Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds" } as person, i {
             people.child(gui.div().flex().items_center().gap(10)
-                .child(gui.avatar(person, gui.rgb(colors.get(i) !? 0)))
+                .child(gui.avatar(person, gui.rgb(colors.get(i) ! 0)))
                 .child(gui.div().flex_1().child(person))
                 .child(gui.badge(i % 2 == 0 ? "Online" : "Away", i % 2 == 0 ? gui.rgb(0x22c55e) : gui.rgb(0xeab308))))
         }
@@ -202,6 +202,6 @@ class Gallery is gui.Render {
 fn main(args: Array[String]) {
     // `gallery 2` opens on the third tab
     let app = Gallery{}
-    app.start_tab = (args.get(1) !? "3").to(uint) !? 3
+    app.start_tab = (args.get(1) ! "3").to(uint) ! 3
     gui.run(app, .{ title: "Components", width: 1000, height: 760 }) ! print("Could not open a window\n")
 }

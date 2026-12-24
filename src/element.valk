@@ -111,7 +111,7 @@ enum NodeKind { div, text, canvas, image }
     }
 
     /// Calls `build` with the element when `condition` holds, for styles that depend on state.
-    + fn when(condition: bool, build: fn(Div)()) SELF {
+    + fn when(condition: bool, build: local fn(Div)()) SELF {
         if condition : build(this)
         return this
     }
@@ -273,12 +273,12 @@ fn clear_img_bytes_view_cache() {
     let d = Div{ kind: .image }
     if bytes.length == 0 : return d
     let key = "imgv:%{fnv1a_bytes(bytes)}:%{bytes.length}"
-    let cached = img_bytes_view_cache.get(key) !? null
+    let cached = img_bytes_view_cache.get(key) ! null
     if isset(cached) {
         d.image_obj = cached
         return d
     }
-    let decoded = image.decode(bytes) !? null
+    let decoded = image.decode(bytes) ! null
     if isset(decoded) {
         let rgba = decoded.to_rgba()
         let sz = rgba.pixels.length

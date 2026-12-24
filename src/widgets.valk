@@ -49,6 +49,8 @@ fn next_widget_id(kind: String) String {
     + shortcut: String ("")
     + action: ?fn()() (null)
     + disabled: bool (false)
+    /// Optional checkbox state (`true` draws a checkmark, `false` reserves checkmark space).
+    + checked: ?bool (null)
     /// Shown in the danger color, for destructive actions.
     + danger: bool (false)
     /// A line instead of an entry.
@@ -58,6 +60,8 @@ fn next_widget_id(kind: String) String {
     + static fn line() MenuItem { return MenuItem{ separator: true } }
     + fn with_icon(icon: Icon) MenuItem { this.icon = icon; return this }
     + fn with_shortcut(text: String) MenuItem { this.shortcut = text; return this }
+    + fn with_checked(checked: bool (true)) MenuItem { this.checked = checked; return this }
+    + fn with_disabled(disabled: bool (true)) MenuItem { this.disabled = disabled; return this }
     + fn as_danger() MenuItem { this.danger = true; return this }
 }
 
@@ -73,8 +77,13 @@ fn next_widget_id(kind: String) String {
         }
         let color = item.disabled ? t.muted : (item.danger ? t.danger : t.text)
         let row = div().role(.menuitem).disabled(item.disabled).flex().items_center().gap(8).h(30).px(8).rounded(t.radius).text_color(color)
+        let ck = item.checked
         let ic = item.icon
-        if isset(ic) {
+        if isset(ck) {
+            let checked_val: bool = ck
+            row.aria_checked(checked_val)
+            row.child(icon(.check, 14).when(!checked_val, fn(d) { d.invisible() }))
+        } else if isset(ic) {
             row.child(icon(ic, 15))
         }
         row.child(div().flex_1().whitespace_nowrap().child(item.label))
@@ -112,7 +121,7 @@ fn next_widget_id(kind: String) String {
         return Select{ options: options, selected: selected }
     }
 
-    + get value: String { return this.options.get(this.selected) !? "" }
+    + get value: String { return this.options.get(this.selected) ! "" }
 
     + fn select(index: uint) {
         if index >= this.options.length : return

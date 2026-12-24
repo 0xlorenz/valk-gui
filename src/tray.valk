@@ -1,8 +1,16 @@
 use image
 use sdl
 use valk.fs
+#if OS == "linux"
+use valk.time
+#end
 
-// Cross-platform system tray / status bar icon backed by SDL3's native Tray API.
+// Cross-platform system tray / status bar icon.
+// - On Linux with StatusNotifierWatcher (KDE Plasma, GNOME AppIndicator, Waybar, etc.),
+//   uses native D-Bus `org.kde.StatusNotifierItem` (ItemIsMenu=false) + `com.canonical.dbusmenu`
+//   via dynamically loaded libgio/libglib so left-click triggers `on_click` (e.g. Show/Hide)
+//   and right-click opens the popup menu cleanly.
+// - Falls back to SDL3's native Tray API everywhere else (macOS, Windows, non-SNI Linux).
 
 extern fn SDL_CreateTray(icon: ?ptr, tooltip: ?cstring) ?ptr;
 extern fn SDL_SetTrayIcon(tray: ?ptr, icon: ?ptr) void;
@@ -10,12 +18,21 @@ extern fn SDL_SetTrayTooltip(tray: ?ptr, tooltip: ?cstring) void;
 extern fn SDL_CreateTrayMenu(tray: ?ptr) ?ptr;
 extern fn SDL_InsertTrayEntryAt(menu: ?ptr, pos: i32, label: ?cstring, flags: u32) ?ptr;
 extern fn SDL_SetTrayEntryCallback(entry: ?ptr, callback: ?fnptr(?ptr, ?ptr)(), userdata: ?ptr) void;
+extern fn SDL_SetTrayEntryLabel(entry: ?ptr, label: ?cstring) void;
 extern fn SDL_SetTrayEntryChecked(entry: ?ptr, checked: bool) void;
 extern fn SDL_GetTrayEntryChecked(entry: ?ptr) bool;
 extern fn SDL_SetTrayEntryEnabled(entry: ?ptr, enabled: bool) void;
+extern fn SDL_RemoveTrayEntry(entry: ?ptr) void;
 extern fn SDL_DestroyTray(tray: ?ptr) void;
 extern fn SDL_CreateSurfaceFrom(width: i32, height: i32, format: u32, pixels: ?ptr, pitch: i32) ?ptr;
 extern fn SDL_DestroySurface(surface: ?ptr) void;
+
+#if OS == "linux"
+extern fn dlopen(filename: ?cstring, flags: i32) ?ptr;
+extern fn dlsym(handle: ?ptr, symbol: cstring) ?ptr;
+extern fn setenv(name: cstring, val: cstring, overwrite: i32) i32;
+extern fn getpid() i32;
+#end
 
 value SDL_TRAYENTRY_BUTTON (0x00000001)
 value SDL_TRAYENTRY_CHECKBOX (0x00000002)
@@ -25,6 +42,569 @@ value SDL_TRAYENTRY_DISABLED (0x80000000)
 global tray_callbacks: HashMap[uint, fn()()] (.{})
 global tray_toggle_callbacks: HashMap[uint, fn(bool)()] (.{})
 global next_tray_cb_id: uint (0)
+
+// ---- Linux StatusNotifierItem + DBusMenu (via dlopen libgio/libglib) ----
+
+#if OS == "linux"
+
+value RTLD_LAZY (1)
+value G_BUS_TYPE_SESSION (2)
+
+struct GDBusVTable {
+    method_call: ?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?ptr, ?ptr, ?ptr)() (null)
+    get_property: ?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?ptr, ?ptr)(?ptr) (null)
+    set_property: ?ptr (null)
+    pad0: ?ptr (null)
+    pad1: ?ptr (null)
+    pad2: ?ptr (null)
+    pad3: ?ptr (null)
+    pad4: ?ptr (null)
+    pad5: ?ptr (null)
+    pad6: ?ptr (null)
+    pad7: ?ptr (null)
+}
+
+class SniMenuEntry {
+    label: String ("")
+    separator: bool (false)
+    checkbox: bool (false)
+    checked: bool (false)
+    disabled: bool (false)
+    on_click: ?fn()() (null)
+    on_toggle: ?fn(bool)() (null)
+}
+
+class GioFns {
+    loaded: bool (false)
+    ok: bool (false)
+    g_bus_get_sync: ?fnptr(i32, ?ptr, ?ptr)(?ptr) (null)
+    g_dbus_connection_get_unique_name: ?fnptr(?ptr)(?cstring) (null)
+    g_dbus_node_info_new_for_xml: ?fnptr(cstring, ?ptr)(?ptr) (null)
+    g_dbus_node_info_lookup_interface: ?fnptr(?ptr, cstring)(?ptr) (null)
+    g_dbus_node_info_unref: ?fnptr(?ptr)() (null)
+    g_dbus_connection_register_object: ?fnptr(?ptr, cstring, ?ptr, ?ptr, ?ptr, ?ptr, ?ptr)(u32) (null)
+    g_dbus_connection_unregister_object: ?fnptr(?ptr, u32)(i32) (null)
+    g_dbus_connection_call_sync: ?fnptr(?ptr, ?cstring, cstring, cstring, cstring, ?ptr, ?ptr, i32, i32, ?ptr, ?ptr)(?ptr) (null)
+    g_dbus_connection_emit_signal: ?fnptr(?ptr, ?cstring, cstring, cstring, cstring, ?ptr, ?ptr)(i32) (null)
+    g_dbus_connection_signal_subscribe: ?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?cstring, i32, ?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?ptr, ?ptr)(), ?ptr, ?ptr)(u32) (null)
+    g_dbus_method_invocation_return_value: ?fnptr(?ptr, ?ptr)() (null)
+    g_main_context_iteration: ?fnptr(?ptr, i32)(i32) (null)
+    g_variant_new_string: ?fnptr(cstring)(?ptr) (null)
+    g_variant_new_object_path: ?fnptr(cstring)(?ptr) (null)
+    g_variant_new_boolean: ?fnptr(i32)(?ptr) (null)
+    g_variant_new_int32: ?fnptr(i32)(?ptr) (null)
+    g_variant_new_uint32: ?fnptr(u32)(?ptr) (null)
+    g_variant_new_variant: ?fnptr(?ptr)(?ptr) (null)
+    g_variant_new_tuple: ?fnptr(?ptr, uint)(?ptr) (null)
+    g_variant_new_array: ?fnptr(?ptr, ?ptr, uint)(?ptr) (null)
+    g_variant_new_dict_entry: ?fnptr(?ptr, ?ptr)(?ptr) (null)
+    g_variant_get_child_value: ?fnptr(?ptr, uint)(?ptr) (null)
+    g_variant_get_int32: ?fnptr(?ptr)(i32) (null)
+    g_variant_get_uint32: ?fnptr(?ptr)(u32) (null)
+    g_variant_get_string: ?fnptr(?ptr, ?ptr)(?cstring) (null)
+    g_variant_n_children: ?fnptr(?ptr)(uint) (null)
+    g_variant_unref: ?fnptr(?ptr)() (null)
+    g_variant_type_new: ?fnptr(cstring)(?ptr) (null)
+    g_variant_type_free: ?fnptr(?ptr)() (null)
+
+    fn ensure() bool {
+        if this.loaded : return this.ok
+        this.loaded = true
+        @unsafe {
+            let gio = dlopen("libgio-2.0.so.0".data_cstring, RTLD_LAZY)
+            let glib = dlopen("libglib-2.0.so.0".data_cstring, RTLD_LAZY)
+            if !isset(gio) || !isset(glib) : return false
+            this.g_bus_get_sync = dlsym(gio, "g_bus_get_sync".data_cstring).@cast(?fnptr(i32, ?ptr, ?ptr)(?ptr))
+            this.g_dbus_connection_get_unique_name = dlsym(gio, "g_dbus_connection_get_unique_name".data_cstring).@cast(?fnptr(?ptr)(?cstring))
+            this.g_dbus_node_info_new_for_xml = dlsym(gio, "g_dbus_node_info_new_for_xml".data_cstring).@cast(?fnptr(cstring, ?ptr)(?ptr))
+            this.g_dbus_node_info_lookup_interface = dlsym(gio, "g_dbus_node_info_lookup_interface".data_cstring).@cast(?fnptr(?ptr, cstring)(?ptr))
+            this.g_dbus_node_info_unref = dlsym(gio, "g_dbus_node_info_unref".data_cstring).@cast(?fnptr(?ptr)())
+            this.g_dbus_connection_register_object = dlsym(gio, "g_dbus_connection_register_object".data_cstring).@cast(?fnptr(?ptr, cstring, ?ptr, ?ptr, ?ptr, ?ptr, ?ptr)(u32))
+            this.g_dbus_connection_unregister_object = dlsym(gio, "g_dbus_connection_unregister_object".data_cstring).@cast(?fnptr(?ptr, u32)(i32))
+            this.g_dbus_connection_call_sync = dlsym(gio, "g_dbus_connection_call_sync".data_cstring).@cast(?fnptr(?ptr, ?cstring, cstring, cstring, cstring, ?ptr, ?ptr, i32, i32, ?ptr, ?ptr)(?ptr))
+            this.g_dbus_connection_emit_signal = dlsym(gio, "g_dbus_connection_emit_signal".data_cstring).@cast(?fnptr(?ptr, ?cstring, cstring, cstring, cstring, ?ptr, ?ptr)(i32))
+            this.g_dbus_connection_signal_subscribe = dlsym(gio, "g_dbus_connection_signal_subscribe".data_cstring).@cast(?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?cstring, i32, ?fnptr(?ptr, ?cstring, ?cstring, ?cstring, ?cstring, ?ptr, ?ptr)(), ?ptr, ?ptr)(u32))
+            this.g_dbus_method_invocation_return_value = dlsym(gio, "g_dbus_method_invocation_return_value".data_cstring).@cast(?fnptr(?ptr, ?ptr)())
+            this.g_main_context_iteration = dlsym(glib, "g_main_context_iteration".data_cstring).@cast(?fnptr(?ptr, i32)(i32))
+            this.g_variant_new_string = dlsym(glib, "g_variant_new_string".data_cstring).@cast(?fnptr(cstring)(?ptr))
+            this.g_variant_new_object_path = dlsym(glib, "g_variant_new_object_path".data_cstring).@cast(?fnptr(cstring)(?ptr))
+            this.g_variant_new_boolean = dlsym(glib, "g_variant_new_boolean".data_cstring).@cast(?fnptr(i32)(?ptr))
+            this.g_variant_new_int32 = dlsym(glib, "g_variant_new_int32".data_cstring).@cast(?fnptr(i32)(?ptr))
+            this.g_variant_new_uint32 = dlsym(glib, "g_variant_new_uint32".data_cstring).@cast(?fnptr(u32)(?ptr))
+            this.g_variant_new_variant = dlsym(glib, "g_variant_new_variant".data_cstring).@cast(?fnptr(?ptr)(?ptr))
+            this.g_variant_new_tuple = dlsym(glib, "g_variant_new_tuple".data_cstring).@cast(?fnptr(?ptr, uint)(?ptr))
+            this.g_variant_new_array = dlsym(glib, "g_variant_new_array".data_cstring).@cast(?fnptr(?ptr, ?ptr, uint)(?ptr))
+            this.g_variant_new_dict_entry = dlsym(glib, "g_variant_new_dict_entry".data_cstring).@cast(?fnptr(?ptr, ?ptr)(?ptr))
+            this.g_variant_get_child_value = dlsym(glib, "g_variant_get_child_value".data_cstring).@cast(?fnptr(?ptr, uint)(?ptr))
+            this.g_variant_get_int32 = dlsym(glib, "g_variant_get_int32".data_cstring).@cast(?fnptr(?ptr)(i32))
+            this.g_variant_get_uint32 = dlsym(glib, "g_variant_get_uint32".data_cstring).@cast(?fnptr(?ptr)(u32))
+            this.g_variant_get_string = dlsym(glib, "g_variant_get_string".data_cstring).@cast(?fnptr(?ptr, ?ptr)(?cstring))
+            this.g_variant_n_children = dlsym(glib, "g_variant_n_children".data_cstring).@cast(?fnptr(?ptr)(uint))
+            this.g_variant_unref = dlsym(glib, "g_variant_unref".data_cstring).@cast(?fnptr(?ptr)())
+            this.g_variant_type_new = dlsym(glib, "g_variant_type_new".data_cstring).@cast(?fnptr(cstring)(?ptr))
+            this.g_variant_type_free = dlsym(glib, "g_variant_type_free".data_cstring).@cast(?fnptr(?ptr)())
+        }
+        this.ok = isset(this.g_bus_get_sync) && isset(this.g_dbus_connection_register_object) &&
+            isset(this.g_dbus_connection_call_sync) && isset(this.g_main_context_iteration) &&
+            isset(this.g_variant_new_string) && isset(this.g_variant_new_tuple) &&
+            isset(this.g_variant_new_array) && isset(this.g_variant_new_dict_entry) &&
+            isset(this.g_dbus_method_invocation_return_value) && isset(this.g_variant_type_new)
+        return this.ok
+    }
+}
+
+global gio_fns: GioFns (GioFns{})
+global sni_trays: HashMap[uint, TrayIcon] (.{})
+global next_sni_id: uint (0)
+
+value SNI_INTROSPECTION_XML ("<node>
+  <interface name='org.kde.StatusNotifierItem'>
+    <property name='Category' type='s' access='read'/>
+    <property name='Id' type='s' access='read'/>
+    <property name='Title' type='s' access='read'/>
+    <property name='Status' type='s' access='read'/>
+    <property name='WindowId' type='u' access='read'/>
+    <property name='IconName' type='s' access='read'/>
+    <property name='IconThemePath' type='s' access='read'/>
+    <property name='IconPixmap' type='a(iiay)' access='read'/>
+    <property name='AttentionIconName' type='s' access='read'/>
+    <property name='AttentionIconPixmap' type='a(iiay)' access='read'/>
+    <property name='OverlayIconName' type='s' access='read'/>
+    <property name='OverlayIconPixmap' type='a(iiay)' access='read'/>
+    <property name='ToolTip' type='(sa(iiay)ss)' access='read'/>
+    <property name='ItemIsMenu' type='b' access='read'/>
+    <property name='Menu' type='o' access='read'/>
+    <method name='ContextMenu'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>
+    <method name='Activate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>
+    <method name='SecondaryActivate'><arg name='x' type='i' direction='in'/><arg name='y' type='i' direction='in'/></method>
+    <method name='Scroll'><arg name='delta' type='i' direction='in'/><arg name='orientation' type='s' direction='in'/></method>
+    <signal name='NewTitle'/>
+    <signal name='NewIcon'/>
+    <signal name='NewToolTip'/>
+    <signal name='NewStatus'><arg name='status' type='s'/></signal>
+  </interface>
+</node>")
+
+value DBUSMENU_INTROSPECTION_XML ("<node>
+  <interface name='com.canonical.dbusmenu'>
+    <property name='Version' type='u' access='read'/>
+    <property name='TextDirection' type='s' access='read'/>
+    <property name='Status' type='s' access='read'/>
+    <property name='IconThemePath' type='as' access='read'/>
+    <method name='GetLayout'>
+      <arg name='parentId' type='i' direction='in'/>
+      <arg name='recursionDepth' type='i' direction='in'/>
+      <arg name='propertyNames' type='as' direction='in'/>
+      <arg name='revision' type='u' direction='out'/>
+      <arg name='layout' type='(ia{sv}av)' direction='out'/>
+    </method>
+    <method name='GetGroupProperties'>
+      <arg name='ids' type='ai' direction='in'/>
+      <arg name='propertyNames' type='as' direction='in'/>
+      <arg name='properties' type='a(ia{sv})' direction='out'/>
+    </method>
+    <method name='GetProperty'>
+      <arg name='id' type='i' direction='in'/>
+      <arg name='name' type='s' direction='in'/>
+      <arg name='value' type='v' direction='out'/>
+    </method>
+    <method name='Event'>
+      <arg name='id' type='i' direction='in'/>
+      <arg name='eventId' type='s' direction='in'/>
+      <arg name='data' type='v' direction='in'/>
+      <arg name='timestamp' type='u' direction='in'/>
+    </method>
+    <method name='EventGroup'>
+      <arg name='events' type='a(isvu)' direction='in'/>
+      <arg name='idErrors' type='ai' direction='out'/>
+    </method>
+    <method name='AboutToShow'>
+      <arg name='id' type='i' direction='in'/>
+      <arg name='needUpdate' type='b' direction='out'/>
+    </method>
+    <method name='AboutToShowGroup'>
+      <arg name='ids' type='ai' direction='in'/>
+      <arg name='updatesNeeded' type='ai' direction='out'/>
+      <arg name='idErrors' type='ai' direction='out'/>
+    </method>
+    <signal name='LayoutUpdated'>
+      <arg name='revision' type='u'/>
+      <arg name='parent' type='i'/>
+    </signal>
+  </interface>
+</node>")
+
+fn gv_str(s: String) ?ptr {
+    let f = gio_fns.g_variant_new_string ?? return null
+    @unsafe : return f(s.data_cstring)
+}
+
+fn gv_path(s: String) ?ptr {
+    let f = gio_fns.g_variant_new_object_path ?? return null
+    @unsafe : return f(s.data_cstring)
+}
+
+fn gv_bool(b: bool) ?ptr {
+    let f = gio_fns.g_variant_new_boolean ?? return null
+    return f(b ? 1 : 0)
+}
+
+fn gv_i32(v: i32) ?ptr {
+    let f = gio_fns.g_variant_new_int32 ?? return null
+    return f(v)
+}
+
+fn gv_u32(v: u32) ?ptr {
+    let f = gio_fns.g_variant_new_uint32 ?? return null
+    return f(v)
+}
+
+fn gv_var(inner: ?ptr) ?ptr {
+    let f = gio_fns.g_variant_new_variant ?? return null
+    @unsafe : return f(inner)
+}
+
+fn gv_dict_sv(key: String, val: ?ptr) ?ptr {
+    let f = gio_fns.g_variant_new_dict_entry ?? return null
+    @unsafe : return f(gv_str(key), gv_var(val))
+}
+
+fn gv_empty_array(elem_type: String) ?ptr {
+    let tn = gio_fns.g_variant_type_new ?? return null
+    let tf = gio_fns.g_variant_type_free ?? return null
+    let fa = gio_fns.g_variant_new_array ?? return null
+    @unsafe {
+        let vt = tn(elem_type.data_cstring)
+        let arr = fa(vt, null, 0)
+        tf(vt)
+        return arr
+    }
+}
+
+fn gv_array_of(elem_type: String, items: Array[?ptr]) ?ptr {
+    let tn = gio_fns.g_variant_type_new ?? return null
+    let tf = gio_fns.g_variant_type_free ?? return null
+    let fa = gio_fns.g_variant_new_array ?? return null
+    if items.length == 0 : return gv_empty_array(elem_type)
+    let n = items.length
+    if n <= 64 {
+        let buf = [?ptr x 64]{ null ... }
+        let i: uint = 0
+        while i < n {
+            buf[i] = items.get(i) ! null
+            i++
+        }
+        @unsafe {
+            let vt = tn(elem_type.data_cstring)
+            let arr = fa(vt, (&buf).@cast(?ptr), n)
+            tf(vt)
+            return arr
+        }
+    }
+    let dyn = [?ptr]{ null x n }
+    let i: uint = 0
+    while i < n {
+        dyn[i] = items.get(i) ! null
+        i++
+    }
+    @unsafe {
+        let vt = tn(elem_type.data_cstring)
+        let arr = fa(vt, dyn.data.@cast(?ptr), n)
+        tf(vt)
+        return arr
+    }
+}
+
+fn gv_tuple2(a: ?ptr, b: ?ptr) ?ptr {
+    let ft = gio_fns.g_variant_new_tuple ?? return null
+    let buf = [?ptr x 2]{ a, b }
+    @unsafe : return ft((&buf).@cast(?ptr), 2)
+}
+
+fn gv_tuple3(a: ?ptr, b: ?ptr, c: ?ptr) ?ptr {
+    let ft = gio_fns.g_variant_new_tuple ?? return null
+    let buf = [?ptr x 3]{ a, b, c }
+    @unsafe : return ft((&buf).@cast(?ptr), 3)
+}
+
+fn gv_tuple4(a: ?ptr, b: ?ptr, c: ?ptr, d: ?ptr) ?ptr {
+    let ft = gio_fns.g_variant_new_tuple ?? return null
+    let buf = [?ptr x 4]{ a, b, c, d }
+    @unsafe : return ft((&buf).@cast(?ptr), 4)
+}
+
+fn gv_tuple1(a: ?ptr) ?ptr {
+    let ft = gio_fns.g_variant_new_tuple ?? return null
+    let buf = [?ptr x 1]{ a }
+    @unsafe : return ft((&buf).@cast(?ptr), 1)
+}
+
+fn build_menu_item_props(entry: SniMenuEntry) ?ptr {
+    @unsafe {
+        let props = Array[?ptr]{}
+        props.append(gv_dict_sv("visible", gv_bool(true)))
+        if entry.separator {
+            props.append(gv_dict_sv("type", gv_str("separator")))
+        } else {
+            props.append(gv_dict_sv("label", gv_str(entry.label)))
+            props.append(gv_dict_sv("enabled", gv_bool(!entry.disabled)))
+            if entry.checkbox {
+                props.append(gv_dict_sv("toggle-type", gv_str("checkmark")))
+                props.append(gv_dict_sv("toggle-state", gv_i32(entry.checked ? 1 : 0)))
+            }
+        }
+        return gv_array_of("{sv}", props)
+    }
+}
+
+fn build_menu_item_node(id: i32, entry: SniMenuEntry) ?ptr {
+    @unsafe {
+        let props = build_menu_item_props(entry)
+        let empty_children = gv_empty_array("v")
+        return gv_tuple3(gv_i32(id), props, empty_children)
+    }
+}
+
+fn build_menu_root_node(tray: TrayIcon) ?ptr {
+    @unsafe {
+        let root_props = Array[?ptr]{
+            gv_dict_sv("children-display", gv_str("submenu"))
+        }
+        let children = Array[?ptr]{}
+        each tray.sni_entries as entry, idx {
+            let item_node = build_menu_item_node((idx + 1).to(i32), entry)
+            children.append(gv_var(item_node))
+        }
+        return gv_tuple3(gv_i32(0), gv_array_of("{sv}", root_props), gv_array_of("v", children))
+    }
+}
+
+fn sni_method_call(conn: ?ptr, sender: ?cstring, obj_path: ?cstring, iface: ?cstring, method: ?cstring, params: ?ptr, invocation: ?ptr, userdata: ?ptr) {
+    let ret = gio_fns.g_dbus_method_invocation_return_value ?? return
+    if isset(method) && isset(userdata) {
+        let m = method.to_string()
+        let tid = userdata.@cast(uint)
+        let tray = sni_trays.get(tid) ! null
+        if isset(tray) && m == "Activate" {
+            let cb = tray.on_click_cb
+            if isset(cb) : cb()
+        }
+    }
+    @unsafe : ret(invocation, null)
+}
+
+fn sni_get_property(conn: ?ptr, sender: ?cstring, obj_path: ?cstring, iface: ?cstring, prop: ?cstring, err: ?ptr, userdata: ?ptr) ?ptr {
+    if !isset(prop) || !isset(userdata) : return null
+    let p = prop.to_string()
+    let tid = userdata.@cast(uint)
+    let tray = sni_trays.get(tid) ! return null
+
+    if p == "Category" : return gv_str("ApplicationStatus")
+    if p == "Id" : return gv_str(tray.sni_id_str)
+    if p == "Title" : return gv_str(tray.tooltip.length > 0 ? tray.tooltip : "Application")
+    if p == "Status" : return gv_str("Active")
+    if p == "WindowId" : return gv_u32(0)
+    if p == "IconName" : return gv_str(tray.sni_icon_name)
+    if p == "IconThemePath" : return gv_str(tray.sni_icon_dir)
+    if p == "IconPixmap" : return gv_empty_array("(iiay)")
+    if p == "AttentionIconName" : return gv_str("")
+    if p == "AttentionIconPixmap" : return gv_empty_array("(iiay)")
+    if p == "OverlayIconName" : return gv_str("")
+    if p == "OverlayIconPixmap" : return gv_empty_array("(iiay)")
+    if p == "ToolTip" {
+        @unsafe : return gv_tuple4(gv_str(tray.sni_icon_name), gv_empty_array("(iiay)"), gv_str(tray.tooltip), gv_str(""))
+    }
+    if p == "ItemIsMenu" : return gv_bool(!isset(tray.on_click_cb))
+    if p == "Menu" : return gv_path("/MenuBar")
+    return null
+}
+
+fn trigger_sni_menu_item(tray: TrayIcon, item_id: i32) {
+    if item_id <= 0 : return
+    let idx = (item_id - 1).to(uint)
+    let entry = tray.sni_entries.get(idx) ! return
+    if entry.disabled || entry.separator : return
+    if entry.checkbox {
+        entry.checked = !entry.checked
+        let cb = entry.on_toggle
+        if isset(cb) : cb(entry.checked)
+        tray.sni_emit_layout_updated()
+    } else {
+        let cb = entry.on_click
+        if isset(cb) : cb()
+    }
+}
+
+fn dbusmenu_method_call(conn: ?ptr, sender: ?cstring, obj_path: ?cstring, iface: ?cstring, method: ?cstring, params: ?ptr, invocation: ?ptr, userdata: ?ptr) {
+    let ret = gio_fns.g_dbus_method_invocation_return_value ?? return
+    if !isset(method) || !isset(userdata) {
+        @unsafe : ret(invocation, null)
+        return
+    }
+    let m = method.to_string()
+    let tid = userdata.@cast(uint)
+    let tray = sni_trays.get(tid) ! {
+        @unsafe : ret(invocation, null)
+        return
+    }
+
+    @unsafe {
+        if m == "GetLayout" {
+            let layout = build_menu_root_node(tray)
+            ret(invocation, gv_tuple2(gv_u32(tray.sni_menu_rev), layout))
+            return
+        }
+        if m == "GetGroupProperties" {
+            let items = Array[?ptr]{}
+            let get_child = gio_fns.g_variant_get_child_value
+            let n_children = gio_fns.g_variant_n_children
+            let get_i32 = gio_fns.g_variant_get_int32
+            let unref = gio_fns.g_variant_unref
+            if isset(params) && isset(get_child) && isset(n_children) && isset(get_i32) && isset(unref) {
+                let ids_v = get_child(params, 0)
+                if isset(ids_v) {
+                    let cnt = n_children(ids_v)
+                    let i: uint = 0
+                    while i < cnt {
+                        let elem = get_child(ids_v, i)
+                        if isset(elem) {
+                            let id = get_i32(elem)
+                            unref(elem)
+                            if id == 0 {
+                                let rp = Array[?ptr]{ gv_dict_sv("children-display", gv_str("submenu")) }
+                                items.append(gv_tuple2(gv_i32(0), gv_array_of("{sv}", rp)))
+                            } else if id > 0 {
+                                let e = tray.sni_entries.get((id - 1).to(uint)) ! null
+                                if isset(e) {
+                                    items.append(gv_tuple2(gv_i32(id), build_menu_item_props(e)))
+                                }
+                            }
+                        }
+                        i++
+                    }
+                    unref(ids_v)
+                }
+            }
+            ret(invocation, gv_tuple1(gv_array_of("(ia{sv})", items)))
+            return
+        }
+        if m == "Event" {
+            let get_child = gio_fns.g_variant_get_child_value
+            let get_i32 = gio_fns.g_variant_get_int32
+            let get_str = gio_fns.g_variant_get_string
+            let unref = gio_fns.g_variant_unref
+            if isset(params) && isset(get_child) && isset(get_i32) && isset(get_str) && isset(unref) {
+                let id_v = get_child(params, 0)
+                let ev_v = get_child(params, 1)
+                let id = isset(id_v) ? get_i32(id_v) : 0
+                let ev_c = isset(ev_v) ? get_str(ev_v, null) : null
+                let ev_name = isset(ev_c) ? ev_c.to_string() : ""
+                if isset(id_v) : unref(id_v)
+                if isset(ev_v) : unref(ev_v)
+                if ev_name == "clicked" {
+                    trigger_sni_menu_item(tray, id)
+                }
+            }
+            ret(invocation, null)
+            return
+        }
+        if m == "EventGroup" {
+            let get_child = gio_fns.g_variant_get_child_value
+            let n_children = gio_fns.g_variant_n_children
+            let get_i32 = gio_fns.g_variant_get_int32
+            let get_str = gio_fns.g_variant_get_string
+            let unref = gio_fns.g_variant_unref
+            if isset(params) && isset(get_child) && isset(n_children) && isset(get_i32) && isset(get_str) && isset(unref) {
+                let arr_v = get_child(params, 0)
+                if isset(arr_v) {
+                    let cnt = n_children(arr_v)
+                    let i: uint = 0
+                    while i < cnt {
+                        let tup = get_child(arr_v, i)
+                        if isset(tup) {
+                            let id_v = get_child(tup, 0)
+                            let ev_v = get_child(tup, 1)
+                            let id = isset(id_v) ? get_i32(id_v) : 0
+                            let ev_c = isset(ev_v) ? get_str(ev_v, null) : null
+                            let ev_name = isset(ev_c) ? ev_c.to_string() : ""
+                            if isset(id_v) : unref(id_v)
+                            if isset(ev_v) : unref(ev_v)
+                            unref(tup)
+                            if ev_name == "clicked" {
+                                trigger_sni_menu_item(tray, id)
+                            }
+                        }
+                        i++
+                    }
+                    unref(arr_v)
+                }
+            }
+            ret(invocation, gv_tuple1(gv_empty_array("i")))
+            return
+        }
+        if m == "AboutToShow" {
+            ret(invocation, gv_tuple1(gv_bool(false)))
+            return
+        }
+        if m == "AboutToShowGroup" {
+            ret(invocation, gv_tuple2(gv_empty_array("i"), gv_empty_array("i")))
+            return
+        }
+        ret(invocation, null)
+    }
+}
+
+fn dbusmenu_get_property(conn: ?ptr, sender: ?cstring, obj_path: ?cstring, iface: ?cstring, prop: ?cstring, err: ?ptr, userdata: ?ptr) ?ptr {
+    if !isset(prop) || !isset(userdata) : return null
+    let p = prop.to_string()
+    let tid = userdata.@cast(uint)
+    let tray = sni_trays.get(tid) ! return null
+
+    if p == "Version" : return gv_u32(3)
+    if p == "TextDirection" : return gv_str("ltr")
+    if p == "Status" : return gv_str("normal")
+    if p == "IconThemePath" {
+        if tray.sni_icon_dir.length > 0 {
+            @unsafe : return gv_array_of("s", .{ gv_str(tray.sni_icon_dir) })
+        }
+        return gv_empty_array("s")
+    }
+    return null
+}
+
+global sni_vtable: GDBusVTable (GDBusVTable{
+    method_call: sni_method_call
+    get_property: sni_get_property
+})
+
+global dbusmenu_vtable: GDBusVTable (GDBusVTable{
+    method_call: dbusmenu_method_call
+    get_property: dbusmenu_get_property
+})
+
+#end
+
+/// Pumps any pending native system tray & desktop notification D-Bus callbacks on the main thread (non-blocking).
++ fn poll_trays() {
+    #if OS == "linux"
+    if sni_trays.length == 0 && notif_click_callbacks.length == 0 : return
+    let iter = gio_fns.g_main_context_iteration
+    if !isset(iter) : return
+    let i: uint = 0
+    while i < 16 {
+        let did = { @unsafe : <- iter(null, 0) }
+        if did == 0 : break
+        i++
+    }
+    #end
+}
+
+fn has_active_trays() bool {
+    #if OS == "linux"
+    if sni_trays.length > 0 || notif_click_callbacks.length > 0 : return true
+    #end
+    return tray_callbacks.length > 0 || tray_toggle_callbacks.length > 0
+}
 
 fn sdl_tray_entry_cb(userdata: ?ptr, entry: ?ptr) {
     if !isset(userdata) : return
@@ -39,8 +619,7 @@ fn sdl_tray_toggle_cb(userdata: ?ptr, entry: ?ptr) {
     let cb = tray_toggle_callbacks.get(id) ! return
     let checked = false
     if isset(entry) {
-        @unsafe
-        checked = SDL_GetTrayEntryChecked(entry)
+        @unsafe : checked = SDL_GetTrayEntryChecked(entry)
     }
     cb(checked)
 }
@@ -48,14 +627,14 @@ fn sdl_tray_toggle_cb(userdata: ?ptr, entry: ?ptr) {
 fn load_tray_rgba(icon_path: String, icon_png: String) ?image.Image {
     let decoded: ?image.Image = null
     if icon_path.length > 0 && fs.is_file(icon_path) {
-        decoded = image.read(icon_path) !? null
+        decoded = image.read(icon_path) ! null
     } else if icon_png.length > 0 {
-        decoded = image.decode(icon_png) !? null
+        decoded = image.decode(icon_png) ! null
     }
     return isset(decoded) ? decoded.to_rgba() : null
 }
 
-/// A native OS system tray / status bar icon with a popup menu.
+/// A native OS system tray / status bar icon with optional left-click handler and right-click popup menu.
 + class TrayIcon {
     handle: ?ptr (null)
     menu_handle: ?ptr (null)
@@ -63,121 +642,377 @@ fn load_tray_rgba(icon_path: String, icon_png: String) ?image.Image {
     cb_ids: Array[uint] (.{})
     toggle_cb_ids: Array[uint] (.{})
     ~+ tooltip: String ("")
+    on_click_cb: ?fn()() (null)
 
-    /// Creates a system tray icon with optional `tooltip` and optional icon file path or PNG bytes.
-    + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String ("")) ?TrayIcon {
+    // Linux native StatusNotifierItem state
+    #if OS == "linux"
+    sni_active: bool (false)
+    sni_key: uint (0)
+    sni_conn: ?ptr (null)
+    sni_reg_id: u32 (0)
+    sni_menu_reg_id: u32 (0)
+    sni_id_str: String ("")
+    sni_icon_dir: String ("")
+    sni_icon_name: String ("")
+    sni_menu_rev: u32 (1)
+    sni_entries: Array[SniMenuEntry] (.{})
+    #end
+
+    /// Creates a system tray icon with optional `tooltip`, icon file path or PNG bytes, and optional left-click handler.
+    + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String (""), on_click: ?fn()() (null)) ?TrayIcon {
+        #if OS == "linux"
+        let sni = TrayIcon.create_sni(tooltip, icon_path, icon_png, on_click)
+        if isset(sni) : return sni
+        #end
+
         let surf: ?ptr = null
         let rgba = load_tray_rgba(icon_path, icon_png)
         if isset(rgba) && rgba.width > 0 && rgba.height > 0 {
-            @unsafe
-            surf = SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32))
+            @unsafe : surf = SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32))
         }
         let tip: ?cstring = null
-        @unsafe
-        if tooltip.length > 0 : tip = tooltip.data_cstring
-        @unsafe
-        let h = SDL_CreateTray(surf, tip)
-        @unsafe
-        if isset(surf) : SDL_DestroySurface(surf)
+        @unsafe : if tooltip.length > 0 : tip = tooltip.data_cstring
+        let h = { @unsafe : <- SDL_CreateTray(surf, tip) }
+        @unsafe : if isset(surf) : SDL_DestroySurface(surf)
         if !isset(h) : return null
-        @unsafe
-        let m = SDL_CreateTrayMenu(h)
-        return TrayIcon{ handle: h, menu_handle: m, tooltip: tooltip }
+        let m = { @unsafe : <- SDL_CreateTrayMenu(h) }
+        return TrayIcon{ handle: h, menu_handle: m, tooltip: tooltip, on_click_cb: on_click }
+    }
+
+    #if OS == "linux"
+    static fn create_sni(tooltip: String, icon_path: String, icon_png: String, on_click: ?fn()()) ?TrayIcon {
+        if !gio_fns.ensure() : return null
+        let get_bus = gio_fns.g_bus_get_sync ?? return null
+        let get_uniq = gio_fns.g_dbus_connection_get_unique_name ?? return null
+        let parse_xml = gio_fns.g_dbus_node_info_new_for_xml ?? return null
+        let lookup_iface = gio_fns.g_dbus_node_info_lookup_interface ?? return null
+        let unref_node = gio_fns.g_dbus_node_info_unref ?? return null
+        let reg_obj = gio_fns.g_dbus_connection_register_object ?? return null
+        let unreg_obj = gio_fns.g_dbus_connection_unregister_object ?? return null
+        let call_sync = gio_fns.g_dbus_connection_call_sync ?? return null
+        let unref_var = gio_fns.g_variant_unref ?? return null
+
+        let conn = { @unsafe : <- get_bus(G_BUS_TYPE_SESSION, null, null) }
+        if !isset(conn) : return null
+        let uniq_c = { @unsafe : <- get_uniq(conn) }
+        if !isset(uniq_c) : return null
+        let uniq_name = uniq_c.to_string()
+
+        next_sni_id++
+        let key = next_sni_id
+        let pid = getpid()
+        let icon_dir = "/tmp/valk-tray-%{pid}-%{key}"
+        let icon_name = "tray-icon"
+        if icon_png.length > 0 {
+            fs.create_dir_all(icon_dir) _
+            fs.write(fs.add(icon_dir, icon_name + ".png"), icon_png) _
+        } else if icon_path.length > 0 && fs.is_file(icon_path) {
+            let raw = fs.read(icon_path) ! ""
+            if raw.length > 0 {
+                fs.create_dir_all(icon_dir) _
+                fs.write(fs.add(icon_dir, icon_name + ".png"), raw) _
+            }
+        }
+
+        let tray = TrayIcon{
+            tooltip: tooltip
+            on_click_cb: on_click
+            sni_active: true
+            sni_key: key
+            sni_conn: conn
+            sni_id_str: "valk-tray-%{pid}-%{key}"
+            sni_icon_dir: icon_dir
+            sni_icon_name: icon_name
+        }
+        sni_trays.set(key, tray)
+
+        @unsafe {
+            let sni_node = parse_xml(SNI_INTROSPECTION_XML.data_cstring, null)
+            let menu_node = parse_xml(DBUSMENU_INTROSPECTION_XML.data_cstring, null)
+            if !isset(sni_node) || !isset(menu_node) {
+                if isset(sni_node) : unref_node(sni_node)
+                if isset(menu_node) : unref_node(menu_node)
+                sni_trays.remove(key)
+                return null
+            }
+            let sni_iface = lookup_iface(sni_node, "org.kde.StatusNotifierItem".data_cstring)
+            let menu_iface = lookup_iface(menu_node, "com.canonical.dbusmenu".data_cstring)
+            let reg1 = reg_obj(conn, "/StatusNotifierItem".data_cstring, sni_iface, (&sni_vtable).@cast(?ptr), key.@cast(?ptr), null, null)
+            let reg2 = reg_obj(conn, "/MenuBar".data_cstring, menu_iface, (&dbusmenu_vtable).@cast(?ptr), key.@cast(?ptr), null, null)
+            unref_node(sni_node)
+            unref_node(menu_node)
+            if reg1 == 0 || reg2 == 0 {
+                if reg1 != 0 : unreg_obj(conn, reg1)
+                if reg2 != 0 : unreg_obj(conn, reg2)
+                sni_trays.remove(key)
+                return null
+            }
+            tray.sni_reg_id = reg1
+            tray.sni_menu_reg_id = reg2
+
+            let res = call_sync(
+                conn,
+                "org.kde.StatusNotifierWatcher".data_cstring,
+                "/StatusNotifierWatcher".data_cstring,
+                "org.kde.StatusNotifierWatcher".data_cstring,
+                "RegisterStatusNotifierItem".data_cstring,
+                gv_tuple1(gv_str(uniq_name)),
+                null,
+                0,
+                1500,
+                null,
+                null
+            )
+            if !isset(res) {
+                unreg_obj(conn, reg1)
+                unreg_obj(conn, reg2)
+                sni_trays.remove(key)
+                fs.delete_all(icon_dir) _
+                return null
+            }
+            unref_var(res)
+        }
+        return tray
+    }
+
+    fn sni_emit_empty_signal(path: String, iface: String, signal: String) {
+        if !this.sni_active : return
+        let emit = gio_fns.g_dbus_connection_emit_signal ?? return
+        let conn = this.sni_conn ?? return
+        @unsafe : emit(conn, null, path.data_cstring, iface.data_cstring, signal.data_cstring, null, null)
+    }
+
+    fn sni_emit_layout_updated() {
+        if !this.sni_active : return
+        let emit = gio_fns.g_dbus_connection_emit_signal ?? return
+        let conn = this.sni_conn ?? return
+        this.sni_menu_rev++
+        @unsafe : emit(conn, null, "/MenuBar".data_cstring, "com.canonical.dbusmenu".data_cstring, "LayoutUpdated".data_cstring, gv_tuple2(gv_u32(this.sni_menu_rev), gv_i32(0)), null)
+    }
+    #end
+
+    /// Sets the callback invoked when the tray icon is left-clicked (where supported by the desktop).
+    + fn set_on_click(cb: ?fn()()) {
+        this.on_click_cb = cb
+    }
+
+    /// Returns the number of entries currently in the tray popup menu.
+    + fn item_count() uint {
+        #if OS == "linux"
+        if this.sni_active : return this.sni_entries.length
+        #end
+        return this.entries.length
     }
 
     /// Updates the tray icon image from a file path or raw PNG bytes.
     + fn set_icon(icon_path: String (""), icon_png: String ("")) bool {
-        let h = this.handle ?! return false
-        let rgba = load_tray_rgba(icon_path, icon_png) ?! return false
+        #if OS == "linux"
+        if this.sni_active {
+            let raw = icon_png.length > 0 ? icon_png : (icon_path.length > 0 ? (fs.read(icon_path) ! "") : "")
+            if raw.length == 0 : return false
+            this.sni_icon_name = "tray-icon-%{time.mono_ns()}"
+            fs.create_dir_all(this.sni_icon_dir) _
+            fs.write(fs.add(this.sni_icon_dir, this.sni_icon_name + ".png"), raw) ! return false
+            this.sni_emit_empty_signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon")
+            return true
+        }
+        #end
+        let h = this.handle ?? return false
+        let rgba = load_tray_rgba(icon_path, icon_png) ?? return false
         if rgba.width == 0 || rgba.height == 0 : return false
-        @unsafe
-        let surf = SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32))
+        let surf = { @unsafe : <- SDL_CreateSurfaceFrom(rgba.width.to(i32), rgba.height.to(i32), sdl.PIXELFORMAT_RGBA32, rgba.pixels.data, (rgba.width * 4).to(i32)) }
         if !isset(surf) : return false
-        @unsafe
-        SDL_SetTrayIcon(h, surf)
-        @unsafe
-        SDL_DestroySurface(surf)
+        @unsafe {
+            SDL_SetTrayIcon(h, surf)
+            SDL_DestroySurface(surf)
+        }
         return true
     }
 
     /// Updates the tray icon's hover tooltip.
     + fn set_tooltip(text: String) {
         this.tooltip = text
-        let h = this.handle ?! return
-        @unsafe
-        SDL_SetTrayTooltip(h, text.data_cstring)
+        #if OS == "linux"
+        if this.sni_active {
+            this.sni_emit_empty_signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle")
+            this.sni_emit_empty_signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewToolTip")
+            return
+        }
+        #end
+        let h = this.handle ?? return
+        @unsafe : SDL_SetTrayTooltip(h, text.data_cstring)
     }
 
     /// Adds a clickable menu item to the tray popup menu.
     + fn add_item(label: String, on_click: fn()(), disabled: bool (false)) {
-        let m = this.menu_handle ?! return
+        #if OS == "linux"
+        if this.sni_active {
+            this.sni_entries.append(SniMenuEntry{
+                label: label
+                disabled: disabled
+                on_click: on_click
+            })
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
+        let m = this.menu_handle ?? return
         let flags: u32 = SDL_TRAYENTRY_BUTTON | (disabled ? SDL_TRAYENTRY_DISABLED : 0)
-        @unsafe
-        let entry = SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags)
+        let entry = { @unsafe : <- SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags) }
         if !isset(entry) : return
-        this.entries.append(entry)
+        @unsafe : this.entries.append(entry)
         next_tray_cb_id++
         let id = next_tray_cb_id
         tray_callbacks.set(id, on_click)
         this.cb_ids.append(id)
-        @unsafe
-        SDL_SetTrayEntryCallback(entry, sdl_tray_entry_cb, id.@cast(?ptr))
+        @unsafe : SDL_SetTrayEntryCallback(entry, sdl_tray_entry_cb, id.@cast(?ptr))
     }
 
     /// Adds a checkable toggle item to the tray popup menu; `on_toggle` receives the new checked state.
     + fn add_checkbox(label: String, checked: bool, on_toggle: fn(bool)(), disabled: bool (false)) {
-        let m = this.menu_handle ?! return
+        #if OS == "linux"
+        if this.sni_active {
+            this.sni_entries.append(SniMenuEntry{
+                label: label
+                checkbox: true
+                checked: checked
+                disabled: disabled
+                on_toggle: on_toggle
+            })
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
+        let m = this.menu_handle ?? return
         let flags: u32 = SDL_TRAYENTRY_CHECKBOX | (checked ? SDL_TRAYENTRY_CHECKED : 0) | (disabled ? SDL_TRAYENTRY_DISABLED : 0)
-        @unsafe
-        let entry = SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags)
+        let entry = { @unsafe : <- SDL_InsertTrayEntryAt(m, -1, label.data_cstring, flags) }
         if !isset(entry) : return
-        this.entries.append(entry)
+        @unsafe : this.entries.append(entry)
         next_tray_cb_id++
         let id = next_tray_cb_id
         tray_toggle_callbacks.set(id, on_toggle)
         this.toggle_cb_ids.append(id)
-        @unsafe
-        SDL_SetTrayEntryCallback(entry, sdl_tray_toggle_cb, id.@cast(?ptr))
+        @unsafe : SDL_SetTrayEntryCallback(entry, sdl_tray_toggle_cb, id.@cast(?ptr))
+    }
+
+    /// Updates the display text of the menu entry at `index`.
+    + fn set_label(index: uint, label: String) {
+        #if OS == "linux"
+        if this.sni_active {
+            let e = this.sni_entries.get(index) ! return
+            e.label = label
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
+        let entry = this.entries.get(index) ! return
+        if !isset(entry) : return
+        @unsafe : SDL_SetTrayEntryLabel(entry, label.data_cstring)
     }
 
     /// Sets the checked state of the menu entry at `index` (0-based across items, checkboxes, and separators).
     + fn set_checked(index: uint, checked: bool) {
+        #if OS == "linux"
+        if this.sni_active {
+            let e = this.sni_entries.get(index) ! return
+            e.checked = checked
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
         let entry = this.entries.get(index) ! return
         if !isset(entry) : return
-        @unsafe
-        SDL_SetTrayEntryChecked(entry, checked)
+        @unsafe : SDL_SetTrayEntryChecked(entry, checked)
     }
 
     /// Returns whether the checkbox menu entry at `index` is currently checked.
     + fn is_checked(index: uint) bool {
+        #if OS == "linux"
+        if this.sni_active {
+            let e = this.sni_entries.get(index) ! return false
+            return e.checked
+        }
+        #end
         let entry = this.entries.get(index) ! return false
         if !isset(entry) : return false
-        @unsafe
-        return SDL_GetTrayEntryChecked(entry)
+        @unsafe : return SDL_GetTrayEntryChecked(entry)
     }
 
     /// Enables or disables the menu entry at `index`.
     + fn set_enabled(index: uint, enabled: bool) {
+        #if OS == "linux"
+        if this.sni_active {
+            let e = this.sni_entries.get(index) ! return
+            e.disabled = !enabled
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
         let entry = this.entries.get(index) ! return
         if !isset(entry) : return
-        @unsafe
-        SDL_SetTrayEntryEnabled(entry, enabled)
+        @unsafe : SDL_SetTrayEntryEnabled(entry, enabled)
     }
 
     /// Adds a visual separator line to the tray popup menu.
     + fn add_separator() {
-        let m = this.menu_handle ?! return
-        @unsafe
-        let entry = SDL_InsertTrayEntryAt(m, -1, null, 0)
-        this.entries.append(entry)
+        #if OS == "linux"
+        if this.sni_active {
+            this.sni_entries.append(SniMenuEntry{ separator: true })
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
+        let m = this.menu_handle ?? return
+        let entry = { @unsafe : <- SDL_InsertTrayEntryAt(m, -1, null, 0) }
+        @unsafe : this.entries.append(entry)
     }
+
+    /// Removes the menu entry at `index`.
+    + fn remove_item(index: uint) {
+        #if OS == "linux"
+        if this.sni_active {
+            if index >= this.sni_entries.length : return
+            this.sni_entries.remove(index)
+            this.sni_emit_layout_updated()
+            return
+        }
+        #end
+        let entry = this.entries.get(index) ! return
+        this.entries.remove(index)
+        if isset(entry) {
+            @unsafe : SDL_RemoveTrayEntry(entry)
+        }
+    }
+
+    #if OS == "linux"
+    fn sni_free_handle() {
+        let unreg = gio_fns.g_dbus_connection_unregister_object
+        let conn = this.sni_conn
+        if isset(unreg) && isset(conn) {
+            @unsafe {
+                if this.sni_reg_id != 0 : unreg(conn, this.sni_reg_id)
+                if this.sni_menu_reg_id != 0 : unreg(conn, this.sni_menu_reg_id)
+            }
+        }
+    }
+    #end
 
     /// Removes the tray icon from the system tray and frees its resources.
     + fn destroy() {
+        #if OS == "linux"
+        if this.sni_active {
+            this.sni_free_handle()
+            sni_trays.remove(this.sni_key)
+            if this.sni_icon_dir.length > 0 : fs.delete_all(this.sni_icon_dir) _
+            this.sni_active = false
+            this.sni_reg_id = 0
+            this.sni_menu_reg_id = 0
+            this.sni_entries.clear()
+        }
+        #end
         let h = this.handle
         if isset(h) {
-            @unsafe
-            SDL_DestroyTray(h)
+            @unsafe : SDL_DestroyTray(h)
             this.handle = null
             this.menu_handle = null
         }
@@ -186,5 +1021,204 @@ fn load_tray_rgba(icon_path: String, icon_png: String) ?image.Image {
         this.cb_ids.clear()
         each this.toggle_cb_ids as id : tray_toggle_callbacks.remove(id)
         this.toggle_cb_ids.clear()
+        this.on_click_cb = null
     }
 }
+
+#if OS == "linux"
+global klipper_bus_conn: ?ptr (null)
+global klipper_unavailable: bool (false)
+
+/// Syncs plain text directly to KDE Klipper via D-Bus (`org.kde.klipper`) when available so
+/// Wayland/GTK3/XWayland apps (e.g. Sublime Text) can always paste reliably even while SDL3
+/// owns a Wayland data source or after the window closes.
+fn linux_sync_klipper_clipboard(text: String) {
+    if klipper_unavailable || text.length == 0 : return
+    if !gio_fns.ensure() : return
+    let bus_get = gio_fns.g_bus_get_sync ?? return
+    let call_sync = gio_fns.g_dbus_connection_call_sync ?? return
+    let v_str = gio_fns.g_variant_new_string ?? return
+    let v_tuple = gio_fns.g_variant_new_tuple ?? return
+    let v_unref = gio_fns.g_variant_unref ?? return
+
+    let conn = klipper_bus_conn
+    if !isset(conn) {
+        @unsafe : conn = bus_get(G_BUS_TYPE_SESSION, null, null)
+        if !isset(conn) {
+            klipper_unavailable = true
+            return
+        }
+        klipper_bus_conn = conn
+    }
+    @unsafe {
+        let s_var = v_str(text.data_cstring)
+        if !isset(s_var) : return
+        let items = [?ptr x 1]{ s_var }
+        let params = v_tuple((&items).@cast(?ptr), 1)
+        if !isset(params) : return
+        let reply = call_sync(
+            conn,
+            "org.kde.klipper".data_cstring,
+            "/klipper".data_cstring,
+            "org.kde.klipper.klipper".data_cstring,
+            "setClipboardContents".data_cstring,
+            params,
+            null,
+            0,
+            200,
+            null,
+            null
+        )
+        if isset(reply) {
+            v_unref(reply)
+        } else {
+            klipper_unavailable = true
+        }
+    }
+}
+
+global notif_bus_conn: ?ptr (null)
+global notif_signals_subscribed: bool (false)
+global notif_click_callbacks: HashMap[u32, fn()()] (.{})
+global notif_activation_tokens: HashMap[u32, String] (.{})
+
+fn notif_dbus_signal_cb(conn: ?ptr, sender: ?cstring, path: ?cstring, iface: ?cstring, signal_name: ?cstring, parameters: ?ptr, user_data: ?ptr) {
+    if !isset(signal_name) || !isset(parameters) : return
+    let get_child = gio_fns.g_variant_get_child_value ?? return
+    let get_u32 = gio_fns.g_variant_get_uint32 ?? return
+    let get_str = gio_fns.g_variant_get_string ?? return
+    let unref = gio_fns.g_variant_unref ?? return
+    let n_children_fn = gio_fns.g_variant_n_children ?? return
+
+    let sig = signal_name.to_string()
+    let id: u32 = 0
+    let arg1 = ""
+    @unsafe {
+        let count = n_children_fn(parameters)
+        if count < 1 : return
+        let c0 = get_child(parameters, 0)
+        if isset(c0) {
+            id = get_u32(c0)
+            unref(c0)
+        }
+        if count >= 2 && (sig == "ActionInvoked" || sig == "ActivationToken") {
+            let c1 = get_child(parameters, 1)
+            if isset(c1) {
+                let s = get_str(c1, null)
+                if isset(s) : arg1 = s.to_string()
+                unref(c1)
+            }
+        }
+    }
+    if id == 0 : return
+
+    if sig == "ActivationToken" {
+        if arg1.length > 0 : notif_activation_tokens.set(id, arg1)
+        return
+    }
+    if sig == "ActionInvoked" {
+        let cb = notif_click_callbacks.get(id) ! return
+        notif_click_callbacks.remove(id)
+        let tok = notif_activation_tokens.get(id) ! ""
+        notif_activation_tokens.remove(id)
+        if tok.length > 0 {
+            @unsafe : setenv("XDG_ACTIVATION_TOKEN".data_cstring, tok.data_cstring, 1)
+        }
+        cb()
+        return
+    }
+    if sig == "NotificationClosed" {
+        notif_click_callbacks.remove(id)
+        notif_activation_tokens.remove(id)
+    }
+}
+
+/// Sends a native Freedesktop D-Bus notification (`org.freedesktop.Notifications.Notify`) with an
+/// optional click callback (`default` action). Returns false if D-Bus notifications are unavailable.
+fn linux_send_dbus_notification(app_name: String, title: String, body: String, icon: String, on_click: ?fn()()) bool {
+    if !gio_fns.ensure() : return false
+    let bus_get = gio_fns.g_bus_get_sync ?? return false
+    let call_sync = gio_fns.g_dbus_connection_call_sync ?? return false
+    let sub_fn = gio_fns.g_dbus_connection_signal_subscribe ?? return false
+    let v_tuple = gio_fns.g_variant_new_tuple ?? return false
+    let get_child = gio_fns.g_variant_get_child_value ?? return false
+    let get_u32 = gio_fns.g_variant_get_uint32 ?? return false
+    let v_unref = gio_fns.g_variant_unref ?? return false
+
+    let conn = notif_bus_conn
+    if !isset(conn) {
+        @unsafe : conn = bus_get(G_BUS_TYPE_SESSION, null, null)
+        if !isset(conn) : return false
+        notif_bus_conn = conn
+    }
+    if !notif_signals_subscribed {
+        @unsafe : sub_fn(
+            conn,
+            "org.freedesktop.Notifications".data_cstring,
+            "org.freedesktop.Notifications".data_cstring,
+            null,
+            "/org/freedesktop/Notifications".data_cstring,
+            null,
+            0,
+            notif_dbus_signal_cb,
+            null,
+            null
+        )
+        notif_signals_subscribed = true
+    }
+
+    let eff_app = app_name.length > 0 ? app_name : title
+    let notif_id: u32 = 0
+    @unsafe {
+        let actions_list = Array[?ptr]{}
+        if isset(on_click) {
+            actions_list.append(gv_str("default"))
+            actions_list.append(gv_str("Open"))
+        }
+        let actions_v = gv_array_of("s", actions_list)
+        let hints_list = Array[?ptr]{}
+        if app_name.length > 0 {
+            hints_list.append(gv_dict_sv("desktop-entry", gv_str(app_name.lower())))
+        }
+        let hints_v = gv_array_of("{sv}", hints_list)
+
+        let args = [?ptr x 8]{
+            gv_str(eff_app),
+            gv_u32(0),
+            gv_str(icon),
+            gv_str(title),
+            gv_str(body),
+            actions_v,
+            hints_v,
+            gv_i32(-1)
+        }
+        let params = v_tuple((&args).@cast(?ptr), 8)
+        if !isset(params) : return false
+        let reply = call_sync(
+            conn,
+            "org.freedesktop.Notifications".data_cstring,
+            "/org/freedesktop/Notifications".data_cstring,
+            "org.freedesktop.Notifications".data_cstring,
+            "Notify".data_cstring,
+            params,
+            null,
+            0,
+            500,
+            null,
+            null
+        )
+        if !isset(reply) : return false
+        let c0 = get_child(reply, 0)
+        if isset(c0) {
+            notif_id = get_u32(c0)
+            v_unref(c0)
+        }
+        v_unref(reply)
+    }
+    if isset(on_click) && notif_id > 0 {
+        if notif_click_callbacks.length >= 128 : notif_click_callbacks.clear()
+        notif_click_callbacks.set(notif_id, on_click)
+    }
+    return true
+}
+#end

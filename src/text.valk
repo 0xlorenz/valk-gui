@@ -244,8 +244,8 @@ fn wrap_paragraph(p: Platform, para: String, font: ResolvedFont, max_width: f32,
 fn clamp_lines(p: Platform, lines: Array[String], font: ResolvedFont, max_width: f32, max_lines: uint) Array[String] {
     if max_lines == 0 || lines.length <= max_lines : return lines
     let out = Array[String]{}
-    each 0 .. max_lines - 1 as i : out.append(lines.get(i) !? "")
-    let last = lines.get(max_lines - 1) !? ""
+    each 0 .. max_lines - 1 as i : out.append(lines.get(i) ! "")
+    let last = lines.get(max_lines - 1) ! ""
     let ell_w = p.text_width(ELLIPSIS, font)
     if p.text_width(last, font) + ell_w <= max_width + 0.01 {
         out.append(last.trim() + ELLIPSIS)

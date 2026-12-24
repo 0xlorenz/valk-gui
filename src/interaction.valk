@@ -64,7 +64,7 @@ extend Window {
         while isset(n) {
             let map = n.actions
             if isset(map) {
-                let handler = map.get(action) !? null
+                let handler = map.get(action) ! null
                 if isset(handler) {
                     handler()
                     return true
@@ -73,9 +73,9 @@ extend Window {
             n = n.parent
         }
         // Actions of the root also work while focus is elsewhere
-        let root = this.tree ?! return false
-        let map = root.actions ?! return false
-        let handler = map.get(action) !? null
+        let root = this.tree ?? return false
+        let map = root.actions ?? return false
+        let handler = map.get(action) ! null
         if !isset(handler) : return false
         handler()
         return true
@@ -115,9 +115,9 @@ extend Window {
 
     // Escape for the last element with `on_dismiss`
     fn dismiss() bool {
-        let root = this.tree ?! return false
-        let found = last_dismiss(root) ?! return false
-        let handler = found.on_dismiss_fn ?! return false
+        let root = this.tree ?? return false
+        let found = last_dismiss(root) ?? return false
+        let handler = found.on_dismiss_fn ?? return false
         handler()
         return true
     }
@@ -142,7 +142,7 @@ extend Window {
 
     /// The payload being dragged, or null.
     + fn dragging() ?String {
-        let d = this.drag_state ?! return null
+        let d = this.drag_state ?? return null
         return d.active ? d.payload : null
     }
 
@@ -164,7 +164,7 @@ extend Window {
 
     // True while a drag is in progress, which then takes the mouse
     fn move_drag(x: f32, y: f32) bool {
-        let d = this.drag_state ?! return false
+        let d = this.drag_state ?? return false
         if !d.active && (x - d.start_x).abs() + (y - d.start_y).abs() >= 4 : d.active = true
         if !d.active : return false
         this.drop_key = 0
@@ -181,7 +181,7 @@ extend Window {
 
     // Ends a drag; true when it was one, so the release is not also a click
     fn end_drag(x: f32, y: f32) bool {
-        let d = this.drag_state ?! return false
+        let d = this.drag_state ?? return false
         this.drag_state = null
         this.drop_key = 0
         if !d.active : return false
@@ -323,8 +323,8 @@ fn parse_binding(keys: String) Binding !SyntaxError {
 fn key_from_name(name: String) Key {
     if name.length == 1 {
         let c = name[0]
-        if c >= 'a' && c <= 'z' : return Key.from_name(name) !? .unknown
-        if c >= '0' && c <= '9' : return Key.from_name("digit" + name) !? .unknown
+        if c >= 'a' && c <= 'z' : return Key.from_name(name) ! .unknown
+        if c >= '0' && c <= '9' : return Key.from_name("digit" + name) ! .unknown
         return match c : Key {
             ',' => .comma
             '.' => .period
@@ -344,7 +344,7 @@ fn key_from_name(name: String) Key {
         "escape", "esc" => .escape
         "pageup" => .page_up
         "pagedown" => .page_down
-        default => Key.from_name(name) !? .unknown
+        default => Key.from_name(name) ! .unknown
     }
 }
 

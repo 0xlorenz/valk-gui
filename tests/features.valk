@@ -43,7 +43,7 @@ test "Paint: corners, gradients, decorations" {
     assert(grad.gradient && grad.color.r == 255 && grad.color2.b == 255 && grad.angle == 90)
     // One decoration line under each of the two texts
     assert(quads.length == 4)
-    let struck = win.scene.find_text("struck") ?! { assert(false); return }
+    let struck = win.scene.find_text("struck") ?? { assert(false); return }
     assert(struck.font.italic)
 }
 
@@ -70,7 +70,7 @@ test "Timers: after and every run on the window's clock" {
     win.advance(1.0)
     win.advance(1.0)
     assert(app.ticks == 3 && app.once == 1)
-    let t = app.timer ?! { assert(false); return }
+    let t = app.timer ?? { assert(false); return }
     t.cancel()
     win.advance(5)
     assert(app.ticks == 3 && app.once == 1)
@@ -217,7 +217,7 @@ test "Tooltips appear after the mouse rests" {
     win.move_to(10, 10)
     assert(!win.scene.has_text("Saves the file"))
     win.advance(0.6)
-    let tip = win.scene.find_text("Saves the file") ?! { assert(false); return }
+    let tip = win.scene.find_text("Saves the file") ?? { assert(false); return }
     assert(tip.bounds.x > 10 && tip.bounds.y > 10)
     win.move_to(200, 150)
     assert(!win.scene.has_text("Saves the file"))
@@ -239,7 +239,7 @@ test "Long tooltips fit inside their box and follow the mouse smoothly" {
             tip_quad = p.bounds
         }
     }
-    let qb = tip_quad ?! { assert(false); return }
+    let qb = tip_quad ?? { assert(false); return }
     each win.scene.items as p {
         if p.kind == .text {
             text_lines++

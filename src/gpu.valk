@@ -109,7 +109,7 @@ class GpuRenderer {
             each this.img_cache as entry : entry.tex.destroy()
             this.img_cache.clear()
         } else {
-            let entry = this.img_cache.get(path) !? null
+            let entry = this.img_cache.get(path) ! null
             if isset(entry) {
                 entry.tex.destroy()
                 this.img_cache.remove(path)
@@ -119,7 +119,7 @@ class GpuRenderer {
 
     fn ensure_atlas() ?sdl.Texture {
         if isset(this.atlas_tex) : return this.atlas_tex
-        let t = this.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .static_, this.packer.width, this.packer.height) !? null
+        let t = this.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .static_, this.packer.width, this.packer.height) ! null
         if isset(t) {
             t.set_blend_mode(sdl.BLENDMODE_BLEND)
             t.set_scale_mode(.nearest)
@@ -130,9 +130,9 @@ class GpuRenderer {
 
     fn glyph_slot(face: Face, cp: u32, g: RasterGlyph) ?AtlasSlot {
         let key = (face.key * 1099511628211) ^ cp.to(u64)
-        let cached = this.glyph_slots.get(key) !? null
+        let cached = this.glyph_slots.get(key) ! null
         if isset(cached) : return cached
-        let atlas = this.ensure_atlas() ?! return null
+        let atlas = this.ensure_atlas() ?? return null
         let slot = this.packer.alloc(g.width, g.height)
         if !isset(slot) {
             // Flush any pending text geometry that references old atlas UVs before clearing & overwriting
@@ -144,7 +144,7 @@ class GpuRenderer {
             this.clear_glyph_atlas()
             slot = this.packer.alloc(g.width, g.height)
         }
-        let s = slot ?! return null
+        let s = slot ?? return null
         if g.is_color && g.rgba.length >= (g.width * g.height * 4).to(uint) {
             atlas.update(g.rgba, g.width * 4, sdl.Rect{ x: s.x, y: s.y, w: g.width, h: g.height })
             this.glyph_slots.set(key, s)
@@ -174,7 +174,7 @@ class GpuRenderer {
 
     fn upload_image(key: String, img: image.Image) ?GpuTexEntry {
         this.use_tick++
-        let cached = this.img_cache.get(key) !? null
+        let cached = this.img_cache.get(key) ! null
         if isset(cached) {
             cached.used = this.use_tick
             return cached
@@ -189,7 +189,7 @@ class GpuRenderer {
                 }
             }
             if oldest_k.length > 0 {
-                let victim = this.img_cache.get(oldest_k) !? null
+                let victim = this.img_cache.get(oldest_k) ! null
                 if isset(victim) : victim.tex.destroy()
                 this.img_cache.remove(oldest_k)
             }
@@ -198,7 +198,7 @@ class GpuRenderer {
         let w = rgba.width.to(i32)
         let h = rgba.height.to(i32)
         if w <= 0 || h <= 0 : return null
-        let t = this.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .static_, w, h) !? null
+        let t = this.ren.create_texture(sdl.PIXELFORMAT_RGBA32, .static_, w, h) ! null
         if !isset(t) : return null
         t.set_blend_mode(sdl.BLENDMODE_BLEND)
         t.set_scale_mode(.linear)
@@ -464,7 +464,7 @@ class GpuRenderer {
         }
         if !isset(img) : return
         if key.length == 0 : key = image_content_key(img)
-        let entry = this.upload_image(key, img) ?! return
+        let entry = this.upload_image(key, img) ?? return
         let tw = entry.w.to(f32); let th = entry.h.to(f32)
         let b = item.bounds
         let sx: f32 = 0; let sy: f32 = 0; let sw = tw; let sh = th
@@ -488,7 +488,7 @@ class GpuRenderer {
         let middle = (item.center_symbols ? fonts.symbol_middle(item.font, item.text) : null) ?? fonts.cap_middle(item.font)
         let y = floor32((item.bounds.y + item.font.line_height / 2 - middle) * s + 0.499) / s
         let primary = fonts.face(item.font, 0)
-        let atlas = this.ensure_atlas() ?! return
+        let atlas = this.ensure_atlas() ?? return
         let fc = to_fcolor(item.color)
         this.verts.clear()
         this.indices.clear()

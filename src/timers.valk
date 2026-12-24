@@ -28,11 +28,22 @@ class Task[T] is Pending {
     }
 }
 
+/// Easing curve for `Window.transition` and `Window.transition_color`.
++ enum Easing { linear, ease_in, ease_out, ease_in_out, bounce_out }
+
 struct Transition {
     from: f32
     to: f32
     start: f64
     seconds: f64
+    easing: Easing (.ease_out)
+}
+
+struct SpringState {
+    value: f32
+    velocity: f32
+    target: f32
+    last_time: f64
 }
 
 extend Window {
@@ -64,20 +75,73 @@ extend Window {
     /// A value that moves smoothly to `target` over `seconds` whenever the target changes. Call it
     /// every frame with the same `key`; the window draws frames until the value arrives. The first
     /// call returns `target` right away.
-    + fn transition(key: String, target: f32, seconds: f64 (0.15)) f32 {
+    + fn transition(key: String, target: f32, seconds: f64 (0.15), easing: Easing (.ease_out)) f32 {
         let tr = this.transitions.get(key) ! {
             if this.transitions.length >= 1024 : this.transitions.clear()
-            this.transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds })
+            this.transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds, easing: easing })
             return target
         }
         let current = transition_value(tr, this.time)
         if tr.to != target {
-            tr = .{ from: current, to: target, start: this.time, seconds: seconds }
+            tr = .{ from: current, to: target, start: this.time, seconds: seconds, easing: easing }
             this.transitions.set(key, tr)
             current = tr.from
         }
         if this.time < tr.start + tr.seconds : this.request_frame()
         return current
+    }
+
+    /// A color that moves smoothly to `target` over `seconds` whenever the target changes.
+    + fn transition_color(key: String, target: Color, seconds: f64 (0.15), easing: Easing (.ease_out)) Color {
+        let tr = this.color_transitions.get(key) ! {
+            if this.color_transitions.length >= 1024 : this.color_transitions.clear()
+            this.color_transitions.set(key, .{ from: target, to: target, start: this.time, seconds: seconds, easing: easing })
+            return target
+        }
+        let prog = tr.seconds <= 0 || this.time >= tr.start + tr.seconds ? 1.0 : apply_easing(((this.time - tr.start) / tr.seconds).to(f32), tr.easing)
+        let current = tr.from.mix(tr.to, prog)
+        if tr.to.r != target.r || tr.to.g != target.g || tr.to.b != target.b || tr.to.a != target.a {
+            tr = .{ from: current, to: target, start: this.time, seconds: seconds, easing: easing }
+            this.color_transitions.set(key, tr)
+            current = tr.from
+        }
+        if this.time < tr.start + tr.seconds : this.request_frame()
+        return current
+    }
+
+    /// A spring-animated value that moves naturally toward `target` using damped harmonic physics.
+    /// Call every frame with the same `key`. The first call snaps directly to `target`.
+    + fn spring(key: String, target: f32, stiffness: f32 (240), damping: f32 (24)) f32 {
+        let st = this.springs.get(key) ! {
+            if this.springs.length >= 1024 : this.springs.clear()
+            this.springs.set(key, .{ value: target, velocity: 0, target: target, last_time: this.time })
+            return target
+        }
+        st.target = target
+        let dt = (this.time - st.last_time).to(f32)
+        st.last_time = this.time
+        if dt > 0 {
+            let rem = dt.min(0.1)
+            let step: f32 = 0.004
+            let k = stiffness.max(1)
+            let c = damping.max(0.1)
+            while rem > 0 {
+                let h = rem.min(step)
+                let acc = -k * (st.value - st.target) - c * st.velocity
+                st.velocity += acc * h
+                st.value += st.velocity * h
+                rem -= h
+            }
+        }
+        let settled = (st.value - st.target).abs() < 0.01 && st.velocity.abs() < 0.05
+        if settled {
+            st.value = st.target
+            st.velocity = 0
+        } else {
+            this.request_frame()
+        }
+        this.springs.set(key, st)
+        return st.value
     }
 
     /// Moves the clock of a headless window forward, runs what became due, and draws a frame.
@@ -162,10 +226,26 @@ fn compute_wait_ms(next_due: f64, now: f64) i32 {
     return delta_ms.to(i32).max(1).min(16)
 }
 
+fn apply_easing(t: f32, easing: Easing) f32 {
+    let u = clamp32(t, 0, 1)
+    return match easing : f32 {
+        .linear => u
+        .ease_in => u * u * u
+        .ease_out => 1 - (1 - u) * (1 - u) * (1 - u)
+        .ease_in_out => u < 0.5 ? 4 * u * u * u : 1 - (2 - 2 * u) * (2 - 2 * u) * (2 - 2 * u) * 0.5
+        .bounce_out => {
+            if u < 1.0 / 2.75 : return 7.5625 * u * u
+            if u < 2.0 / 2.75 { let x = u - 1.5 / 2.75; return 7.5625 * x * x + 0.75 }
+            if u < 2.5 / 2.75 { let x = u - 2.25 / 2.75; return 7.5625 * x * x + 0.9375 }
+            let x = u - 2.625 / 2.75
+            return 7.5625 * x * x + 0.984375
+        }
+    }
+}
+
 fn transition_value(tr: Transition, now: f64) f32 {
     if tr.seconds <= 0 || now >= tr.start + tr.seconds : return tr.to
     let t = ((now - tr.start) / tr.seconds).to(f32)
-    // Ease out: fast start, gentle arrival
-    let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+    let eased = apply_easing(t, tr.easing)
     return tr.from + (tr.to - tr.from) * eased
 }

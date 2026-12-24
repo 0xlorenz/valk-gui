@@ -38,10 +38,10 @@ class GposClassKern {
 
     fn lookup(lg: u32, rg: u32) i32 {
         if !this.coverage.has(lg) : return 0
-        let c1 = (this.class1.get(lg) !? 0).to(uint)
-        let c2 = (this.class2.get(rg) !? 0).to(uint)
+        let c1 = (this.class1.get(lg) ! 0).to(uint)
+        let c2 = (this.class2.get(rg) ! 0).to(uint)
         if c1 >= this.c1_count || c2 >= this.c2_count : return 0
-        return this.values.get(c1 * this.c2_count + c2) !? 0
+        return this.values.get(c1 * this.c2_count + c2) ! 0
     }
 }
 
@@ -345,7 +345,7 @@ class TtfFont {
         let rg = this.glyph_index(right_cp)
         if lg == 0 || rg == 0 : return 0
         let key = (lg.to(u64) << 32) | rg.to(u64)
-        let val = this.kern_pairs.get(key) !? 0
+        let val = this.kern_pairs.get(key) ! 0
         if val == 0 && this.gpos_class_kerns.length > 0 {
             each this.gpos_class_kerns as ck {
                 let v = ck.lookup(lg, rg)
@@ -436,7 +436,7 @@ class TtfFont {
             let psc = ttf_u16(d, sub + 8).to(uint)
             let pi: uint = 0
             while pi < psc && pi < cov_glyphs.length && sub + 10 + pi * 2 + 2 <= d.length {
-                let lg = cov_glyphs.get(pi) !? 0
+                let lg = cov_glyphs.get(pi) ! 0
                 let pset = sub + ttf_u16(d, sub + 10 + pi * 2).to(uint)
                 if pset + 2 <= d.length {
                     let pcnt = ttf_u16(d, pset).to(uint)
@@ -563,10 +563,10 @@ class TtfFont {
                         let png_len = ttf_u32(d, glyph_off + hdr_size).to(uint)
                         let png_start = glyph_off + hdr_size + 4
                         if png_len > 0 && png_start + png_len <= d.length {
-                            let decoded = image.decode(d.range(png_start, png_len)) !? null
+                            let decoded = image.decode(d.range(png_start, png_len)) ! null
                             if isset(decoded) {
                                 let target = round32(px).to(uint).max(4).min(512)
-                                let scaled = decoded.to_rgba().resize(target, target) !? decoded.to_rgba()
+                                let scaled = decoded.to_rgba().resize(target, target) ! decoded.to_rgba()
                                 return RasterGlyph{
                                     width: scaled.width.to(i32),
                                     height: scaled.height.to(i32),
@@ -634,7 +634,7 @@ class TtfFont {
             let cx: i32 = 0
             let i: uint = 0
             while i < num_pts {
-                let fl = flags.get(i) !? 0
+                let fl = flags.get(i) ! 0
                 if (fl & 2) != 0 {
                     if p >= g_end : return
                     let dx = d[p].to(i32)
@@ -653,7 +653,7 @@ class TtfFont {
             let cy: i32 = 0
             i = 0
             while i < num_pts {
-                let fl = flags.get(i) !? 0
+                let fl = flags.get(i) ! 0
                 if (fl & 4) != 0 {
                     if p >= g_end : return
                     let dy = d[p].to(i32)
@@ -672,12 +672,12 @@ class TtfFont {
             let pts = Array[TtfPoint]{}
             i = 0
             while i < num_pts {
-                let fx = (xs.get(i) !? 0).to(f32)
-                let fy = (ys.get(i) !? 0).to(f32)
+                let fx = (xs.get(i) ! 0).to(f32)
+                let fy = (ys.get(i) ! 0).to(f32)
                 let gx = (m00 * fx + m01 * fy + tx) * scale
                 // TrueType Y goes up; screen Y goes down
                 let gy = -(m10 * fx + m11 * fy + ty) * scale
-                let on_c = ((flags.get(i) !? 0) & 1) != 0
+                let on_c = ((flags.get(i) ! 0) & 1) != 0
                 pts.append(.{ x: gx, y: gy, on_curve: on_c })
                 i++
             }
@@ -753,8 +753,8 @@ class TtfFont {
 fn flatten_contour(pts: Array[TtfPoint], start: uint, end_pt: uint, out: Array[TtfEdge]) {
     let count = end_pt - start + 1
     if count < 2 : return
-    let first = pts.get(start) !? TtfPoint{ x: 0, y: 0, on_curve: true }
-    let last = pts.get(end_pt) !? first
+    let first = pts.get(start) ! TtfPoint{ x: 0, y: 0, on_curve: true }
+    let last = pts.get(end_pt) ! first
 
     let cur_x: f32 = 0
     let cur_y: f32 = 0
@@ -781,7 +781,7 @@ fn flatten_contour(pts: Array[TtfPoint], start: uint, end_pt: uint, out: Array[T
 
     let k = idx
     while k < count {
-        let pt = pts.get(start + k) !? first
+        let pt = pts.get(start + k) ! first
         if pt.on_curve {
             if has_ctrl {
                 flatten_quad(cur_x, cur_y, ctrl_x, ctrl_y, pt.x, pt.y, out, 0)

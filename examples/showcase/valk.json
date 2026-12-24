@@ -6,10 +6,10 @@
         },
         "sdl": {
             "src": "github.com/0xlorenz/valk-sdl",
-            "version": "0.1.x",
+            "version": "0.3.x",
             "libs": true,
-            "current": "0.1.0",
-            "current_hash": "ec5d29ac07e6745a627f81108a7fbc44cd1ee725"
+            "current": "0.3.2",
+            "current_hash": "caf625b132b768880d0591dec9ad5aa9ba6ca5b7"
         }
     }
 }

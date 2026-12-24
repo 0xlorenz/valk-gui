@@ -132,7 +132,7 @@
     + fn focus() { this.window.set_focus(this, false) }
     + fn blur() { if this.is_focused() : this.window.set_focus(null, false) }
     + fn is_focused() bool {
-        let f = this.window.focused ?! return false
+        let f = this.window.focused ?? return false
         return f == this
     }
 }

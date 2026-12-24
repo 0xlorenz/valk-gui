@@ -32,7 +32,7 @@ fn main() {
 
 ## Requirements
 
-Valk 0.9.1 or newer. [valk-sdl](https://github.com/0xlorenz/valk-sdl) bundles prebuilt SDL3
+Valk 0.12.0 or newer. [valk-sdl](https://github.com/0xlorenz/valk-sdl) bundles prebuilt SDL3
 libraries directly (`linux-x64`/`linux-arm64` static `libSDL3.a`, `win-x64` static `SDL3.lib`,
 and `macos-x64`/`macos-arm64` universal `libSDL3.dylib`), so no system SDL3 installation is
 required when `"libs": true` is enabled on `sdl` in your project's `valk.json`
@@ -114,9 +114,11 @@ gui.div().on_drop(fn(payload) { this.move_card(payload, column) })
 ## Time, animation and background work
 
 ```rust
-win.after(2.5, fn() { this.toast = "" })             // once
-let timer = win.every(1, fn() { this.tick() })       // until timer.cancel()
-let x = win.transition("panel", open ? 240 : 0, 0.2) // eases to a new target over 0.2 s
+win.after(2.5, fn() { this.toast = "" })                          // once
+let timer = win.every(1, fn() { this.tick() })                    // until timer.cancel()
+let x = win.transition("panel", open ? 240 : 0, 0.2, .ease_out)   // eases over 0.2 s
+let c = win.transition_color("bg", active ? blue : gray, 0.2)     // color transition
+let s = win.spring("drawer", open ? 1 : 0)                        // spring physics
 win.spawn[String](fn() String { return load() }, fn(result) { this.data = result }) _
 ```
 
@@ -164,7 +166,7 @@ Escape runs the last `on_dismiss` handler in the tree, which closes menus and di
 
 ## Components
 
-`gui.TextInput` (one line, with `read_only` and Unicode `max_length`) and `gui.TextArea` (many lines, with wrapping, line numbers, syntax colors, scrollbars, find & replace, and read-only mode) edit text with selection, word jumps, the clipboard, primary selection paste, and undo. `gui.Select`, `gui.Combobox`, `gui.MultiSelect`, `gui.NumberInput`, `gui.DatePicker`, `gui.ColorPicker`, `gui.Table` (with O(N log N) sorting and synced horizontal scroll), `gui.TreeView` (virtualized with cycle guards), `gui.SplitPane`, `gui.CommandPalette`, `gui.ToastStack`, `gui.Popover`, and `gui.MenuBar` are built in. Keep stateful widgets with your state:
+`gui.TextInput` (one line, with `read_only`, Unicode `max_length`, `leading_icon`, and `clearable`) and `gui.TextArea` (many lines, with wrapping, line numbers, syntax colors, scrollbars, find & replace, and read-only mode) edit text with selection, word jumps, the clipboard, primary selection paste, and undo. `gui.Select`, `gui.Combobox`, `gui.MultiSelect`, `gui.NumberInput`, `gui.DatePicker`, `gui.ColorPicker`, `gui.Accordion`, `gui.Collapsible`, `gui.Table` (with O(N log N) sorting and synced horizontal scroll), `gui.TreeView` (virtualized with cycle guards), `gui.SplitPane`, `gui.CommandPalette`, `gui.ToastStack`, `gui.Popover`, and `gui.MenuBar` are built in. Keep stateful widgets with your state:
 
 ```rust
 class Login is gui.Render {
@@ -179,11 +181,7 @@ class Login is gui.Render {
 }
 ```
 
-The others are functions that return a `Div` to style further: `button`, `button_primary` and
-`icon_button`, `checkbox`, `radio`, `switch`, `slider`, `progress`, `spinner`, `tabs`, `segmented`,
-`breadcrumbs`, `pagination`, `skeleton`, `badge`, `kbd`, `avatar`, `card` and `divider`. `gui.icon(.search)` draws one of 155+ line icons. They take
-their colors from `win.theme`, which is `gui.Theme.dark()` unless `WindowOptions.theme` or
-`win.theme` says otherwise.
+The others are functions that return a `Div` to style further: `button`, `button_primary`, `button_danger`, `button_ghost`, and `icon_button`, `checkbox` (with indeterminate state), `radio`, `switch`, `slider`, `range_slider`, `progress`, `progress_indeterminate`, `spinner`, `tabs`, `segmented`, `breadcrumbs`, `pagination`, `skeleton`, `badge`, `tag`, `kbd`, `avatar`, `card`, and `divider`. `gui.icon(.search)` draws one of 155+ line icons. They take their colors from `win.theme`, which is `gui.Theme.dark()` unless `WindowOptions.theme` or `win.theme` says otherwise.
 
 Menus, popovers and dialogs float above everything:
 
@@ -211,7 +209,7 @@ stack.add(gui.Panel.new("Notes", fn() gui.Div { return notes.render(win) }).move
 root.child(stack.render(win))
 ```
 
-`gui.choose_file(win, fn(path) { ... })` shows the system's file dialog.
+`gui.choose_file(win, fn(path) { ... })` / `gui.choose_files(...)` show native file/folder dialogs, `gui.alert(...)` / `gui.confirm(...)` show native OS message boxes, and `gui.notify(title, body, icon, on_click, app_name)` sends native desktop notifications.
 
 ![Components](docs/gallery.png)
 
@@ -310,7 +308,7 @@ See [docs/theming.md](docs/theming.md) for theme presets, semantic tokens, and s
 ## Platform Notes
 
 - **Software & GPU Rendering:** `RendererMode.auto` (the default) uses the built-in pure-Valk analytical SDF software rasterizer with dirty-rect partial redraws for deterministic output across Linux, macOS, Windows, and headless/GPU-less VMs. Set `WindowOptions.renderer: .gpu` (or `VALK_GUI_GPU=1`) to opt into SDL3's hardware-accelerated backend (Vulkan/OpenGL, Metal, D3D11/12) with a GPU glyph atlas and LRU texture cache, falling back transparently to software for effects like `backdrop_blur` (`VALK_GUI_SOFTWARE=1` forces software mode).
-- **Multiple Windows, Menus & Tray:** Use `gui.App` for multi-window apps (full parity with `gui.run`, including frameless hit-testing, IME positioning, dirty-rect redraws, and `app_id`); `gui.MenuBar` installs into macOS's native top menu bar (`NSMenu`) and renders in-window on Linux and Windows; `gui.TrayIcon` supports dynamic icons (`set_icon`), checkboxes (`add_checkbox`/`set_checked`), and enabling/disabling entries (`set_enabled`).
+- **Multiple Windows, Menus & Tray:** Use `gui.App` for multi-window apps (full parity with `gui.run`, including frameless hit-testing, IME positioning, dirty-rect redraws, tray polling, hidden windows, opacity, taskbar progress/flash, and `app_id`); `gui.MenuBar` installs into macOS's native top menu bar (`NSMenu`) and renders in-window on Linux and Windows; `gui.TrayIcon` supports left-click `on_click` (native Linux D-Bus `StatusNotifierItem` + `DBusMenu` with SDL3 fallback), dynamic icons (`set_icon`), labels (`set_label`), checkboxes (`add_checkbox`/`set_checked`), enabling/disabling (`set_enabled`), and window hide/show (`win.hide()`/`win.show()`).
 - **IME & International Text:** Supports inline IME composition (`EVENT_TEXT_EDITING` + `SDL_SetTextInputArea`), TrueType `kern` and OpenType `GPOS` Format 1 & Format 2 kerning, combining marks, CJK & URL wrapping, Latin & Arabic/Persian shaping, multi-strike `CBDT`/`CBLC` color emoji, and `gui.bidi_map` visual cursor movement.
 - **Accessibility & Dev Tools:** Elements expose semantic `Role` / ARIA attributes via `win.accessibility_tree()`, `win.accessibility_json()`, `gui.accessibility_nodes_to_json_into()`, and OS live announcements (`win.announce`). Press `F12` (disable in production with `WindowOptions.allow_inspector: false`) or set `VALK_GUI_INSPECTOR=1` / `VALK_GUI_DEBUG=1` for the interactive layout inspector and FPS overlay.
 

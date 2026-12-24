@@ -49,7 +49,7 @@ use valk.math
             .hover(fn(s) { s.bg(t.accent.opacity(0.7)) })
             .on_double_click(fn(e) { this.ratio = this.default_ratio })
             .on_drag(fn(e) {
-                let cur_b = win.bounds_of(this.id) ?! return
+                let cur_b = win.bounds_of(this.id) ?? return
                 let span = ((row ? cur_b.w : cur_b.h) - this.divider_size).max(1)
                 let offset = row ? (e.x - cur_b.x) : (e.y - cur_b.y)
                 let clamped = clamp32(offset, this.min_first, (span - this.min_second).max(this.min_first))
@@ -75,9 +75,15 @@ use valk.math
     + on_action: ?fn()() (null)
 }
 
+/// Corner placement for `ToastStack`.
++ enum ToastPosition { bottom_right, bottom_left, top_right, top_left }
+
 /// Manages a corner stack of auto-dismissing toast notifications.
 + class ToastStack {
     ~+ items: Array[Toast] (.{})
+    + position: ToastPosition (.bottom_right)
+    /// Maximum number of toasts kept visible at once (0 = unlimited).
+    + max_visible: uint (5)
     - next_id: uint (0)
 
     + fn push(win: Window, title: String, kind: ToastKind (.info), duration: f64 (4.0), body: String (""), action_label: String (""), on_action: ?fn()() (null)) uint {
@@ -87,6 +93,9 @@ use valk.math
             id: tid, title: title, body: body, kind: kind,
             action_label: action_label, on_action: on_action
         })
+        if this.max_visible > 0 && this.items.length > this.max_visible {
+            this.items.remove(0)
+        }
         if duration > 0 {
             win.after(duration, fn() { this.dismiss(tid) })
         }
@@ -102,7 +111,13 @@ use valk.math
     + fn render(win: Window) Div {
         if this.items.length == 0 : return div().hidden()
         let t = win.theme
-        let stack = div().absolute().deferred().right(16).bottom(16).w(340).gap(8).click_through()
+        let stack = div().absolute().deferred().w(340).gap(8).click_through()
+        match this.position {
+            .bottom_right => stack.right(16).bottom(16)
+            .bottom_left => stack.left(16).bottom(16)
+            .top_right => stack.right(16).top(16)
+            .top_left => stack.left(16).top(16)
+        }
         each this.items as toast {
             let accent = match toast.kind : Color {
                 .info => t.info
@@ -358,7 +373,7 @@ fn fuzzy_score(query: String, text: String) int {
         each 0 .. n as i : this.order.append(i)
         this.order_rows_len = n
         this.order_dirty = false
-        let sc = this.sort_col ?! return
+        let sc = this.sort_col ?? return
         if n <= 1 : return
         let asc = this.sort_asc
         // Cache sort column strings once, then run O(N log N) stable iterative merge sort
@@ -377,7 +392,7 @@ fn fuzzy_score(query: String, text: String) int {
                 while i < mid && j < right {
                     let ai = this.order.get(i) !!
                     let bj = this.order.get(j) !!
-                    let cmp = compare_str(keys.get(ai) !? "", keys.get(bj) !? "")
+                    let cmp = compare_str(keys.get(ai) ! "", keys.get(bj) ! "")
                     if asc ? cmp <= 0 : cmp >= 0 {
                         buf.set(k, ai) _
                         i++
@@ -408,7 +423,7 @@ fn fuzzy_score(query: String, text: String) int {
 
     - fn cell_value(row_idx: uint, col_idx: uint) String {
         let r = this.rows.get(row_idx) ! return ""
-        return r.get(col_idx) !? ""
+        return r.get(col_idx) ! ""
     }
 
     + fn render(win: Window) Div {
@@ -454,7 +469,7 @@ fn fuzzy_score(query: String, text: String) int {
             .child(header_row)
 
         let body = uniform_list(win, rows_id, this.order.length, this.row_height, fn(vi) {
-            let ri = this.order.get(vi) !? vi
+            let ri = this.order.get(vi) ! vi
             let selected = this.selected_rows.has(ri)
             let row = div().role(.row).aria_selected(selected).flex().items_center().min_w(total_w)
                 .bg(selected ? t.accent.opacity(0.2) : (vi % 2 == 0 ? t.surface : t.background))
@@ -650,8 +665,8 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting
     }
 
     + get value: String {
-        let s = this.selected ?! return ""
-        return this.options.get(s) !? ""
+        let s = this.selected ?? return ""
+        return this.options.get(s) ! ""
     }
 
     + fn select(index: uint) {
@@ -659,7 +674,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting
         this.selected = index
         this.popup.close()
         let cb = this.on_change
-        if isset(cb) : cb(index, this.options.get(index) !? "")
+        if isset(cb) : cb(index, this.options.get(index) ! "")
     }
 
     + fn render(win: Window) Div {
@@ -682,7 +697,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting
         }
         this.search.on_submit = fn(txt) {
             if filtered.length > 0 {
-                let idx = filtered.get(this.highlighted.min(filtered.length - 1)) !? 0
+                let idx = filtered.get(this.highlighted.min(filtered.length - 1)) ! 0
                 this.select(idx)
             }
         }
@@ -691,7 +706,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting
             .child(this.search.render(win))
         let rows = div().max_h(220).overflow_y_scroll().gap(1)
         each filtered as opt_idx, fi {
-            let opt = this.options.get(opt_idx) !? ""
+            let opt = this.options.get(opt_idx) ! ""
             let chosen = isset(this.selected) && this.selected == opt_idx
             let is_hl = fi == this.highlighted
             rows.child(div().role(.option).aria_selected(chosen).flex().items_center().gap(8).h(28).px(8).rounded(t.radius).cursor_pointer()
@@ -774,7 +789,7 @@ fn collect_tree_rows(n: TreeNode, depth: uint, out: Array[FlatTreeRow], visiting
             chips.child(div().text_sm().text_color(t.muted).child(this.placeholder))
         } else {
             each indices as idx {
-                let txt = this.options.get(idx) !? ""
+                let txt = this.options.get(idx) ! ""
                 chips.child(div().flex().items_center().gap(4).px(6).h(22).rounded(4).bg(t.accent.opacity(0.2)).text_color(t.text).text_xs()
                     .child(txt)
                     .child(icon(.x, 10).cursor_pointer().on_click(fn(e) {
@@ -970,7 +985,7 @@ fn format_number(v: f64) String {
 
     + fn toggle() { this.open = !this.open }
 
-    + fn render(win: Window, body: fn()(Div)) Div {
+    + fn render(win: Window, body: local fn()(Div)) Div {
         let t = win.theme
         let box = div().id(this.id).disabled(this.disabled).border(1).border_color(t.border).rounded(t.radius).overflow_hidden()
         let hdr = div().role(.button).aria_expanded(this.open).flex().items_center().gap(8).px(12).h(36)
@@ -981,6 +996,72 @@ fn format_number(v: f64) String {
         box.child(hdr)
         if this.open {
             box.child(div().p(12).border_t(1).border_color(t.border).bg(t.background).child(body()))
+        }
+        return box
+    }
+}
+
+/// A section entry inside an `Accordion`.
++ class AccordionItem {
+    + title: String
+    + body: fn()(Div)
+    + disabled: bool (false)
+
+    + static fn new(title: String, body: fn()(Div), disabled: bool (false)) AccordionItem {
+        return AccordionItem{ title: title, body: body, disabled: disabled }
+    }
+}
+
+/// A multi-section collapsible accordion group (single-open exclusive by default, or multi-open
+/// when `allow_multiple` is true).
++ class Accordion {
+    + allow_multiple: bool (false)
+    ~+ open_indices: HashSet[uint] (.{})
+    ~+ id: String (next_widget_id("accordion"))
+
+    + static fn new(initial_open: ?uint (null), allow_multiple: bool (false)) Accordion {
+        let acc = Accordion{ allow_multiple: allow_multiple }
+        if isset(initial_open) : acc.open_indices.add(initial_open)
+        return acc
+    }
+
+    + fn is_open(index: uint) bool { return this.open_indices.has(index) }
+
+    + fn open_section(index: uint) {
+        if !this.allow_multiple : this.open_indices.clear()
+        this.open_indices.add(index)
+    }
+
+    + fn close_section(index: uint) {
+        this.open_indices.remove(index)
+    }
+
+    + fn toggle(index: uint) {
+        if this.open_indices.has(index) {
+            this.open_indices.remove(index)
+        } else {
+            this.open_section(index)
+        }
+    }
+
+    + fn render(win: Window, items: Array[AccordionItem]) Div {
+        let t = win.theme
+        let box = div().id(this.id).border(1).border_color(t.border).rounded(t.radius).overflow_hidden()
+        each items as item, idx {
+            let expanded = this.open_indices.has(idx)
+            let sec = div().disabled(item.disabled)
+            if idx > 0 : sec.border_t(1).border_color(t.border)
+            let hdr = div().id(this.id + "/" + idx).role(.button).aria_expanded(expanded)
+                .flex().items_center().gap(8).px(12).h(36).bg(t.surface).cursor_pointer()
+                .hover(fn(s) { s.bg(t.elevated) })
+                .on_click(fn(e) { this.toggle(idx) })
+                .child(icon(expanded ? .chevron_down : .chevron_right, 14).text_color(t.muted))
+                .child(div().flex_1().text_sm().font_medium().text_color(t.text).child(item.title))
+            sec.child(hdr)
+            if expanded {
+                sec.child(div().p(12).border_t(1).border_color(t.border).bg(t.background).child(item.body()))
+            }
+            box.child(sec)
         }
         return box
     }
@@ -1030,10 +1111,40 @@ fn format_number(v: f64) String {
         this.set_hsl(h, s, l, c.a.to(f32) / 255.0)
     }
 
+    /// Returns the current color formatted as `#rrggbb` (or `#rrggbbaa` when alpha < 255).
+    + fn to_hex() String {
+        let c = this.color
+        return c.a < 255 ? color_hex_alpha(c) : color_hex(c)
+    }
+
+    /// Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` (leading `#` optional) and updates the color.
+    + fn set_hex(hex: String) bool {
+        let s = hex.trim()
+        if s.starts_with("#") : s = s.range(1, s.length - 1)
+        if s.length == 3 {
+            let r = parse_hex_nibble(s[0])
+            let g = parse_hex_nibble(s[1])
+            let b = parse_hex_nibble(s[2])
+            if r < 0 || g < 0 || b < 0 : return false
+            this.set_color(.{ r: (r * 17).to(u8), g: (g * 17).to(u8), b: (b * 17).to(u8), a: 255 })
+            return true
+        }
+        if s.length == 6 || s.length == 8 {
+            let r = parse_hex_byte(s, 0)
+            let g = parse_hex_byte(s, 2)
+            let b = parse_hex_byte(s, 4)
+            let a = s.length == 8 ? parse_hex_byte(s, 6) : 255
+            if r < 0 || g < 0 || b < 0 || a < 0 : return false
+            this.set_color(.{ r: r.to(u8), g: g.to(u8), b: b.to(u8), a: a.to(u8) })
+            return true
+        }
+        return false
+    }
+
     + fn render(win: Window) Div {
         let t = win.theme
         let cur = this.color
-        let hex_label = color_hex(cur)
+        let hex_label = this.to_hex()
         let sw_row = div().flex().gap(6).flex_wrap()
         each this.swatches as sw {
             let sc = sw
@@ -1043,7 +1154,11 @@ fn format_number(v: f64) String {
         return div().w(240).p(12).gap(10).bg(t.surface).border(1).border_color(t.border).rounded(t.radius + 2)
             .child(div().flex().items_center().gap(10)
                 .child(div().size(32).rounded(t.radius).bg(cur).border(1).border_color(t.border))
-                .child(div().flex_1().text_sm().font_medium().text_color(t.text).child(hex_label)))
+                .child(div().flex_1().px(6).py(3).rounded(4).text_sm().font_medium().text_color(t.text).cursor_pointer()
+                    .tooltip("Copy hex")
+                    .hover(fn(s) { s.bg(t.elevated) })
+                    .on_click(fn(e) { win.set_clipboard(hex_label) })
+                    .child(hex_label)))
             .child(div().gap(4)
                 .child(div().text_xs().text_color(t.muted).child("Hue (%{round32(this.hue).to(int)}°)"))
                 .child(slider(win, this.hue / 360.0, fn(v) { this.set_hsl(v * 360.0, this.sat, this.light, this.alpha) })))
@@ -1060,17 +1175,53 @@ fn format_number(v: f64) String {
     }
 }
 
+fn parse_hex_nibble(b: u8) int {
+    if b >= '0' && b <= '9' : return (b - '0').to(int)
+    if b >= 'a' && b <= 'f' : return (b - 'a' + 10).to(int)
+    if b >= 'A' && b <= 'F' : return (b - 'A' + 10).to(int)
+    return -1
+}
+
+fn parse_hex_byte(s: String, off: uint) int {
+    let hi = parse_hex_nibble(s[off])
+    let lo = parse_hex_nibble(s[off + 1])
+    if hi < 0 || lo < 0 : return -1
+    return (hi << 4) | lo
+}
+
 fn color_hex(c: Color) String {
     let hex = "0123456789abcdef"
-    let b2 = fn(v: u8) String {
-        let hi = (v >> 4).to(uint)
-        let lo = (v & 0x0f).to(uint)
-        return hex.range(hi, 1) + hex.range(lo, 1)
-    }
-    return "#" + b2(c.r) + b2(c.g) + b2(c.b)
+    let out = ByteBuffer.new(7)
+    out.write_byte('#')
+    out.write_byte(hex[(c.r >> 4).to(uint)])
+    out.write_byte(hex[(c.r & 0x0f).to(uint)])
+    out.write_byte(hex[(c.g >> 4).to(uint)])
+    out.write_byte(hex[(c.g & 0x0f).to(uint)])
+    out.write_byte(hex[(c.b >> 4).to(uint)])
+    out.write_byte(hex[(c.b & 0x0f).to(uint)])
+    return out.into_string()
+}
+
+fn color_hex_alpha(c: Color) String {
+    let hex = "0123456789abcdef"
+    let out = ByteBuffer.new(9)
+    out.write_byte('#')
+    out.write_byte(hex[(c.r >> 4).to(uint)])
+    out.write_byte(hex[(c.r & 0x0f).to(uint)])
+    out.write_byte(hex[(c.g >> 4).to(uint)])
+    out.write_byte(hex[(c.g & 0x0f).to(uint)])
+    out.write_byte(hex[(c.b >> 4).to(uint)])
+    out.write_byte(hex[(c.b & 0x0f).to(uint)])
+    out.write_byte(hex[(c.a >> 4).to(uint)])
+    out.write_byte(hex[(c.a & 0x0f).to(uint)])
+    return out.into_string()
 }
 
 // ---- DatePicker ----
+
+@shared MONTH_NAMES: [String x 12] (.{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" })
+@shared WEEKDAY_NAMES: [String x 7] (.{ "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" })
+@shared SAKAMOTO_OFFSETS: [int x 12] (.{ 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 })
 
 /// A calendar date picker with month/year navigation and day selection.
 + class DatePicker {
@@ -1083,6 +1234,24 @@ fn color_hex(c: Color) String {
         let m = month.max(1).min(12)
         let max_d = days_in_month(year, m)
         return DatePicker{ year: year, month: m, day: day.max(1).min(max_d) }
+    }
+
+    + fn set_date(year: int, month: int, day: int) {
+        this.year = year
+        this.month = month.max(1).min(12)
+        this.day = day.max(1).min(days_in_month(this.year, this.month))
+        let cb = this.on_change
+        if isset(cb) : cb(this.year, this.month, this.day)
+    }
+
+    + fn prev_year() {
+        this.year--
+        this.day = this.day.max(1).min(days_in_month(this.year, this.month))
+    }
+
+    + fn next_year() {
+        this.year++
+        this.day = this.day.max(1).min(days_in_month(this.year, this.month))
     }
 
     + fn prev_month() {
@@ -1112,14 +1281,17 @@ fn color_hex(c: Color) String {
 
     + fn render(win: Window) Div {
         let t = win.theme
-        let mnames = Array[String]{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
-        let mlabel = mnames.get((this.month - 1).to(uint)) !? "Jan"
+        let mlabel = MONTH_NAMES[(this.month - 1).max(0).min(11).to(uint)]
         let hdr = div().flex().items_center().justify_between().pb(8)
-            .child(icon_button(win, .chevron_left, 26).on_click(fn(e) { this.prev_month() }))
+            .child(div().flex().items_center().gap(2)
+                .child(icon_button(win, .chevrons_left, 24).tooltip("Previous year").on_click(fn(e) { this.prev_year() }))
+                .child(icon_button(win, .chevron_left, 24).tooltip("Previous month").on_click(fn(e) { this.prev_month() })))
             .child(div().text_sm().font_semibold().text_color(t.text).child("%{mlabel} %{this.year}"))
-            .child(icon_button(win, .chevron_right, 26).on_click(fn(e) { this.next_month() }))
+            .child(div().flex().items_center().gap(2)
+                .child(icon_button(win, .chevron_right, 24).tooltip("Next month").on_click(fn(e) { this.next_month() }))
+                .child(icon_button(win, .chevrons_right, 24).tooltip("Next year").on_click(fn(e) { this.next_year() })))
         let wd = div().grid(7).gap(2).pb(4)
-        each Array[String]{ "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" } as w {
+        each WEEKDAY_NAMES as w {
             wd.child(div().h(22).center().text_xs().text_color(t.muted).child(w))
         }
         let grid = div().grid(7).gap(2)
@@ -1154,9 +1326,8 @@ fn days_in_month(y: int, m: int) int {
 
 // Sakamoto's algorithm: 0 = Sunday .. 6 = Saturday
 fn weekday_of(y: int, m: int, d: int) int {
-    let t = Array[int]{ 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 }
     let yr = m < 3 ? y - 1 : y
-    let off = t.get((m - 1).to(uint)) !? 0
+    let off = SAKAMOTO_OFFSETS[(m - 1).max(0).min(11).to(uint)]
     return (yr + yr / 4 - yr / 100 + yr / 400 + off + d) % 7
 }
 

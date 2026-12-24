@@ -119,7 +119,7 @@ class Editor is gui.Render {
     }
 
     fn list(dir: String, depth: uint, out: Array[Entry]) {
-        let names = fs.files_in(dir) !? Array[String]{}
+        let names = fs.files_in(dir) ! Array[String]{}
         let dirs = names.filter(fn(p: String) bool { return fs.is_dir(p) && !fs.basename(p).starts_with(".") })
         let files = names.filter(fn(p: String) bool { return !fs.is_dir(p) && !fs.basename(p).starts_with(".") })
         dirs.sort()
@@ -190,7 +190,7 @@ class Editor is gui.Render {
         let dir: atomic String = this.root
         win.spawn[String](fn() String {
             let found = Array[String]{}
-            each fs.files_in(dir, true, true, false) !? Array[String]{} as path {
+            each fs.files_in(dir, true, true, false) ! Array[String]{} as path {
                 if !is_code(path) : continue
                 let content = fs.read(path) ! continue
                 each content.lines() as line, n {
@@ -210,7 +210,7 @@ class Editor is gui.Render {
     fn tree(win: gui.Window) gui.Div {
         let t = win.theme
         let list = gui.div().id("tree").flex_1().overflow_y_scroll().py(4)
-        let current = this.docs.get(this.current) !? null
+        let current = this.docs.get(this.current) ! null
         each this.entries() as entry {
             let path = entry.path
             let open = this.open_dirs.has(path)
@@ -282,8 +282,8 @@ class Editor is gui.Render {
         let list = gui.div().id("results").flex_1().overflow_y_scroll()
         each this.results as r {
             let parts = r.split(":", 3)
-            let path = parts.get(0) !? ""
-            let line = (parts.get(1) !? "1").to(uint) !? 1
+            let path = parts.get(0) ! ""
+            let line = (parts.get(1) ! "1").to(uint) ! 1
             list.child(gui.div().flex().gap(8).px(12).h(24).items_center().cursor_pointer().whitespace_nowrap()
                 .hover(fn(s) { s.bg(t.elevated) })
                 .on_click(fn(e) {
@@ -292,7 +292,7 @@ class Editor is gui.Render {
                     doc.area.go_to(line - 1)
                 })
                 .child(gui.div().text_color(t.accent).child(fs.basename(path) + ":" + line))
-                .child(gui.div().truncate().font("mono").text_color(t.muted).child(parts.get(2) !? "")))
+                .child(gui.div().truncate().font("mono").text_color(t.muted).child(parts.get(2) ! "")))
         }
         return gui.div().h(200).flex_shrink_0().border_t(1).border_color(t.border).bg(t.surface)
             .child(gui.div().flex().items_center().gap(8).p(8)
@@ -308,7 +308,7 @@ class Editor is gui.Render {
         let bar = gui.div().flex().items_center().gap(16).px(12).h(26).flex_shrink_0().bg(t.accent).text_color(t.accent_text).text_xs()
             .child(gui.icon(.code, 13))
             .child(gui.div().flex_1().truncate().child(this.status))
-        let doc = this.docs.get(this.current) !? null
+        let doc = this.docs.get(this.current) ! null
         if isset(doc) {
             bar.child("Ln %{doc.area.row + 1}, Col %{doc.area.col + 1}")
                 .child("%{doc.area.lines.length} lines")
@@ -347,7 +347,7 @@ class Editor is gui.Render {
         let q = this.query.text.lower()
         let found = Array[(String, String, String)]{}
         if this.palette == "files" {
-            each fs.files_in(this.root, true, true, false) !? Array[String]{} as path {
+            each fs.files_in(this.root, true, true, false) ! Array[String]{} as path {
                 let name = fs.basename(path)
                 if path.contains("/.") || !fuzzy(name.lower(), q) : continue
                 found.append((name, path.range(this.root.length, path.length - this.root.length), path))
@@ -367,7 +367,7 @@ class Editor is gui.Render {
         if kind == "files" {
             this.open(item[2], win)
         } else {
-            let doc = this.docs.get(this.current) !? null
+            let doc = this.docs.get(this.current) ! null
             if isset(doc) : doc.area.focus_handle(win).focus()
             win.dispatch(item[2])
         }
@@ -486,7 +486,7 @@ fn highlight(line: String) Array[(uint, gui.Color)] {
 }
 
 fn main(args: Array[String]) {
-    let path = fs.resolve(args.get(1) !? ".")
+    let path = fs.resolve(args.get(1) ! ".")
     // A file opens in its folder
     let file = fs.is_dir(path) ? "" : path
     let root = file.length > 0 ? fs.dir_of(path) : path

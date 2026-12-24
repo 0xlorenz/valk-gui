@@ -61,10 +61,10 @@ test "Rich clipboard: images, HTML, and primary selection" {
     assert(win.clipboard_html() == "<b>Hello</b>")
     assert(win.clipboard() == "Hello")
     assert(!win.has_clipboard_image())
-    let snap = gui.render_scene_image(win) ?! { assert(false); return }
+    let snap = gui.render_scene_image(win) ?? { assert(false); return }
     assert(win.set_clipboard_image(snap))
     assert(win.has_clipboard_image())
-    let got = win.clipboard_image() ?! { assert(false); return }
+    let got = win.clipboard_image() ?? { assert(false); return }
     assert(got.width == snap.width && got.height == snap.height)
     assert(gui.diff_images(snap, got) == 0.0)
 }
@@ -191,7 +191,7 @@ test "Layout: aspect_ratio, box_content, line_clamp, scrollbar_gutter, sticky, z
     assert(texts.length == 2 && (texts[1]).ends_with("…"))
     // z_index hit test picks z_top even though z_bot came later in tree
     let zb = bounds(win, "zbox")
-    let hit = win.hit_test(zb.center.x, zb.center.y) ?! { assert(false); return }
+    let hit = win.hit_test(zb.center.x, zb.center.y) ?? { assert(false); return }
     assert((hit.name ?? "") == "z_top")
     assert(same(bounds(win, "moved").x, 25))
 }
@@ -206,7 +206,7 @@ test "Programmatic scrolling, scroll_into_view, sticky headers, scrollbar_gutter
 
     assert(win.scroll_to("scroller", 0, 120))
     win.draw()
-    let sc = win.find("scroller") ?! { assert(false); return }
+    let sc = win.find("scroller") ?? { assert(false); return }
     assert(same(sc.scroll_y, 120))
     // Sticky header remains pinned at top of scroll viewport (y == 0)
     assert(same(bounds(win, "hdr").y, 0))
@@ -215,12 +215,12 @@ test "Programmatic scrolling, scroll_into_view, sticky headers, scrollbar_gutter
 
     assert(win.scroll_by("scroller", 0, 30))
     win.draw()
-    let sc2 = win.find("scroller") ?! { assert(false); return }
+    let sc2 = win.find("scroller") ?? { assert(false); return }
     assert(same(sc2.scroll_y, 150))
 
     assert(win.scroll_into_view("item-0"))
     win.draw()
-    let sc3 = win.find("scroller") ?! { assert(false); return }
+    let sc3 = win.find("scroller") ?? { assert(false); return }
     assert(sc3.scroll_y < 150)
 }
 
@@ -267,8 +267,8 @@ test "Paint: backdrop_blur, radial/conic/multi-stop gradients, dashed/per-side b
         if item.kind == .blur : has_blur = true
     }
     assert(has_blur)
-    let img1 = gui.render_scene_image(win) ?! { assert(false); return }
-    let img2 = gui.render_scene_image(win) ?! { assert(false); return }
+    let img1 = gui.render_scene_image(win) ?? { assert(false); return }
+    let img2 = gui.render_scene_image(win) ?? { assert(false); return }
     assert(gui.diff_images(img1, img2) == 0.0)
     // In-memory image element via img_from
     let win_img = gui.headless(view(fn(win) {
@@ -494,7 +494,7 @@ test "Rich tooltips and debug overlay" {
     win.draw()
     assert(win.scene.has_text("Layout Inspector"))
     assert(win.scene.has_text("#t1"))
-    let summary = win.inspect("t1") ?! { assert(false); return }
+    let summary = win.inspect("t1") ?? { assert(false); return }
     assert(summary.contains("#t1") && summary.contains("40x40"))
     win.press(.f12)
     assert(!win.inspector_open)

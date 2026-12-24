@@ -73,7 +73,7 @@ fn compute_dirty_rect(prev: Array[Primitive], cur: Array[Primitive], full: Bound
         }
         i++
     }
-    let d = dirty ?! return Bounds{}
+    let d = dirty ?? return Bounds{}
     let expanded = d.grow(4).intersect(full)
     if expanded.w * expanded.h > full.w * full.h * 0.6 : return null
     return expanded

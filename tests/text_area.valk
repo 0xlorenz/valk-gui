@@ -26,7 +26,7 @@ test "TextArea: typing, new lines and auto-indent" {
     win.press(.up)
     win.press(.end)
     win.press(.backspace)
-    assert(app.area.lines.get(1) !? "" == "    let x = ")
+    assert(app.area.lines.get(1) ! "" == "    let x = ")
     // Backspace at a line start joins the lines
     win.press(.down)
     win.press(.home)

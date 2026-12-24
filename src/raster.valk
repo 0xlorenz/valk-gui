@@ -70,53 +70,56 @@ class Canvas {
         if x0 >= x1 || y0 >= y1 : return
         let packed: u32 = c.r.to(u32) | (c.g.to(u32) << 8) | (c.b.to(u32) << 16) | (255.to(u32) << 24)
         let w_u = this.width.to(uint)
-        @unsafe
-        let p32 = this.pixels.data.@cast(*[u32])
-        let y = y0
-        while y < y1 {
-            let row = y.to(uint) * w_u
-            let at = row + x0.to(uint)
-            let end = row + x1.to(uint)
-            while at < end {
-                p32[at] = packed
-                at++
+        @unsafe {
+            let p32 = this.pixels.data.@cast(*[u32])
+            let y = y0
+            while y < y1 {
+                let row = y.to(uint) * w_u
+                let at = row + x0.to(uint)
+                let end = row + x1.to(uint)
+                while at < end {
+                    p32[at] = packed
+                    at++
+                }
+                y++
             }
-            y++
         }
     }
 
     fn clear(c: Color) {
         let total = this.width.to(uint) * this.height.to(uint)
         let packed: u32 = c.r.to(u32) | (c.g.to(u32) << 8) | (c.b.to(u32) << 16) | (255.to(u32) << 24)
-        @unsafe
-        let p = this.pixels.data.@cast(*[u32])
-        let i: uint = 0
-        while i < total {
-            p[i] = packed
-            i++
+        @unsafe {
+            let p = this.pixels.data.@cast(*[u32])
+            let i: uint = 0
+            while i < total {
+                p[i] = packed
+                i++
+            }
         }
     }
 
     fn blend_pixel_at(at: uint, r: u8, g: u8, b: u8, a: u8) {
         if a == 0 : return
-        @unsafe
-        let px = this.pixels.data.@cast(*[u8])
-        if a == 255 {
-            px[at] = r
-            px[at + 1] = g
-            px[at + 2] = b
+        @unsafe {
+            let px = this.pixels.data.@cast(*[u8])
+            if a == 255 {
+                px[at] = r
+                px[at + 1] = g
+                px[at + 2] = b
+                px[at + 3] = 255
+                return
+            }
+            let sa = a.to(u32)
+            let inv = 255 - sa
+            let tr = r.to(u32) * sa + px[at].to(u32) * inv + 128
+            let tg = g.to(u32) * sa + px[at + 1].to(u32) * inv + 128
+            let tb = b.to(u32) * sa + px[at + 2].to(u32) * inv + 128
+            px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
+            px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
+            px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
             px[at + 3] = 255
-            return
         }
-        let sa = a.to(u32)
-        let inv = 255 - sa
-        let tr = r.to(u32) * sa + px[at].to(u32) * inv + 128
-        let tg = g.to(u32) * sa + px[at + 1].to(u32) * inv + 128
-        let tb = b.to(u32) * sa + px[at + 2].to(u32) * inv + 128
-        px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
-        px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
-        px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
-        px[at + 3] = 255
     }
 
     fn fill_span(y: i32, x0: i32, x1: i32, r: u8, g: u8, b: u8, a: u8) {
@@ -127,13 +130,14 @@ class Canvas {
         let row = y.to(uint) * this.width.to(uint)
         if a == 255 {
             let packed: u32 = r.to(u32) | (g.to(u32) << 8) | (b.to(u32) << 16) | (255.to(u32) << 24)
-            @unsafe
-            let p32 = this.pixels.data.@cast(*[u32])
-            let at = row + lx.to(uint)
-            let end = row + rx.to(uint)
-            while at < end {
-                p32[at] = packed
-                at++
+            @unsafe {
+                let p32 = this.pixels.data.@cast(*[u32])
+                let at = row + lx.to(uint)
+                let end = row + rx.to(uint)
+                while at < end {
+                    p32[at] = packed
+                    at++
+                }
             }
             return
         }
@@ -142,19 +146,20 @@ class Canvas {
         let r_sa = r.to(u32) * sa + 128
         let g_sa = g.to(u32) * sa + 128
         let b_sa = b.to(u32) * sa + 128
-        @unsafe
-        let px = this.pixels.data.@cast(*[u8])
-        let at = (row + lx.to(uint)) * 4
-        let end = (row + rx.to(uint)) * 4
-        while at < end {
-            let tr = r_sa + px[at].to(u32) * inv
-            let tg = g_sa + px[at + 1].to(u32) * inv
-            let tb = b_sa + px[at + 2].to(u32) * inv
-            px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
-            px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
-            px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
-            px[at + 3] = 255
-            at += 4
+        @unsafe {
+            let px = this.pixels.data.@cast(*[u8])
+            let at = (row + lx.to(uint)) * 4
+            let end = (row + rx.to(uint)) * 4
+            while at < end {
+                let tr = r_sa + px[at].to(u32) * inv
+                let tg = g_sa + px[at + 1].to(u32) * inv
+                let tb = b_sa + px[at + 2].to(u32) * inv
+                px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
+                px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
+                px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
+                px[at + 3] = 255
+                at += 4
+            }
         }
     }
 
@@ -752,47 +757,48 @@ class Canvas {
         let y1 = (dy + g.height).min(this.clip_y1)
         if x0 >= x1 || y0 >= y1 : return
 
-        @unsafe
-        let bm = g.bitmap.data.@cast(*[u8])
-        let lp = lut.data.@cast(*[u8])
-        let px = this.pixels.data.@cast(*[u8])
-        let gw = g.width.to(uint)
-        let cw = this.width.to(uint)
-        let cr = color.r.to(u32)
-        let cg = color.g.to(u32)
-        let cb = color.b.to(u32)
-        let y = y0
-        while y < y1 {
-            let gy = (y - dy).to(uint) * gw
-            let row = y.to(uint) * cw
-            let x = x0
-            while x < x1 {
-                let raw = bm[gy + (x - dx).to(uint)]
-                if raw > 0 {
-                    let a8 = lp[raw.to(uint)]
-                    if a8 > 0 {
-                        let at = (row + x.to(uint)) * 4
-                        if a8 == 255 {
-                            px[at] = color.r
-                            px[at + 1] = color.g
-                            px[at + 2] = color.b
-                            px[at + 3] = 255
-                        } else {
-                            let sa = a8.to(u32)
-                            let inv = 255 - sa
-                            let tr = cr * sa + px[at].to(u32) * inv + 128
-                            let tg = cg * sa + px[at + 1].to(u32) * inv + 128
-                            let tb = cb * sa + px[at + 2].to(u32) * inv + 128
-                            px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
-                            px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
-                            px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
-                            px[at + 3] = 255
+        @unsafe {
+            let bm = g.bitmap.data.@cast(*[u8])
+            let lp = lut.data.@cast(*[u8])
+            let px = this.pixels.data.@cast(*[u8])
+            let gw = g.width.to(uint)
+            let cw = this.width.to(uint)
+            let cr = color.r.to(u32)
+            let cg = color.g.to(u32)
+            let cb = color.b.to(u32)
+            let y = y0
+            while y < y1 {
+                let gy = (y - dy).to(uint) * gw
+                let row = y.to(uint) * cw
+                let x = x0
+                while x < x1 {
+                    let raw = bm[gy + (x - dx).to(uint)]
+                    if raw > 0 {
+                        let a8 = lp[raw.to(uint)]
+                        if a8 > 0 {
+                            let at = (row + x.to(uint)) * 4
+                            if a8 == 255 {
+                                px[at] = color.r
+                                px[at + 1] = color.g
+                                px[at + 2] = color.b
+                                px[at + 3] = 255
+                            } else {
+                                let sa = a8.to(u32)
+                                let inv = 255 - sa
+                                let tr = cr * sa + px[at].to(u32) * inv + 128
+                                let tg = cg * sa + px[at + 1].to(u32) * inv + 128
+                                let tb = cb * sa + px[at + 2].to(u32) * inv + 128
+                                px[at] = ((tr + (tr >> 8)) >> 8).to(u8)
+                                px[at + 1] = ((tg + (tg >> 8)) >> 8).to(u8)
+                                px[at + 2] = ((tb + (tb >> 8)) >> 8).to(u8)
+                                px[at + 3] = 255
+                            }
                         }
                     }
+                    x++
                 }
-                x++
+                y++
             }
-            y++
         }
     }
 
@@ -968,67 +974,68 @@ class Canvas {
             this.blur_scratch = [u8]{ 0 x needed }
         }
         let cw = this.width.to(uint)
-        @unsafe
-        let px = this.pixels.data.@cast(*[u8])
-        let tp = this.blur_scratch.data.@cast(*[u8])
-        // Horizontal pass
-        let y: i32 = y0
-        while y < y1 {
-            let ly = (y - y0).to(uint)
-            let src_row = y.to(uint) * cw
-            let x: i32 = x0
-            while x < x1 {
-                let lx = (x - x0).to(uint)
-                let sr: u32 = 0; let sg: u32 = 0; let sb: u32 = 0; let cnt: u32 = 0
-                let k = (x - rad).max(0)
-                let kend = (x + rad).min(this.width - 1)
-                while k <= kend {
-                    let at = (src_row + k.to(uint)) * 4
-                    sr += px[at].to(u32); sg += px[at + 1].to(u32); sb += px[at + 2].to(u32)
-                    cnt++
-                    k++
+        @unsafe {
+            let px = this.pixels.data.@cast(*[u8])
+            let tp = this.blur_scratch.data.@cast(*[u8])
+            // Horizontal pass
+            let y: i32 = y0
+            while y < y1 {
+                let ly = (y - y0).to(uint)
+                let src_row = y.to(uint) * cw
+                let x: i32 = x0
+                while x < x1 {
+                    let lx = (x - x0).to(uint)
+                    let sr: u32 = 0; let sg: u32 = 0; let sb: u32 = 0; let cnt: u32 = 0
+                    let k = (x - rad).max(0)
+                    let kend = (x + rad).min(this.width - 1)
+                    while k <= kend {
+                        let at = (src_row + k.to(uint)) * 4
+                        sr += px[at].to(u32); sg += px[at + 1].to(u32); sb += px[at + 2].to(u32)
+                        cnt++
+                        k++
+                    }
+                    let dst = (ly * rw + lx) * 4
+                    tp[dst] = (sr / cnt).to(u8); tp[dst + 1] = (sg / cnt).to(u8); tp[dst + 2] = (sb / cnt).to(u8); tp[dst + 3] = 255
+                    x++
                 }
-                let dst = (ly * rw + lx) * 4
-                tp[dst] = (sr / cnt).to(u8); tp[dst + 1] = (sg / cnt).to(u8); tp[dst + 2] = (sb / cnt).to(u8); tp[dst + 3] = 255
-                x++
+                y++
             }
-            y++
-        }
-        // Vertical pass
-        let has_corners = !corners.is_zero()
-        let hw = bw * 0.5; let hh = bh * 0.5; let cx = bx + hw; let cy = by + hh
-        let max_r = hw.min(hh)
-        let rtl = (corners.top_left * s).min(max_r); let rtr = (corners.top_right * s).min(max_r)
-        let rbr = (corners.bottom_right * s).min(max_r); let rbl = (corners.bottom_left * s).min(max_r)
-        y = y0
-        while y < y1 {
-            let ly = y - y0
-            let py = y.to(f32) + 0.5 - cy
-            let dst_row = y.to(uint) * cw
-            let x: i32 = x0
-            while x < x1 {
-                let lx = (x - x0).to(uint)
-                let sr: u32 = 0; let sg: u32 = 0; let sb: u32 = 0; let cnt: u32 = 0
-                let k = (ly - rad).max(0)
-                let kend = (ly + rad).min(rh.to(i32) - 1)
-                while k <= kend {
-                    let at = (k.to(uint) * rw + lx) * 4
-                    sr += tp[at].to(u32); sg += tp[at + 1].to(u32); sb += tp[at + 2].to(u32)
-                    cnt++
-                    k++
+            // Vertical pass
+            let has_corners = !corners.is_zero()
+            let hw = bw * 0.5; let hh = bh * 0.5; let cx = bx + hw; let cy = by + hh
+            let max_r = hw.min(hh)
+            let rtl = (corners.top_left * s).min(max_r); let rtr = (corners.top_right * s).min(max_r)
+            let rbr = (corners.bottom_right * s).min(max_r); let rbl = (corners.bottom_left * s).min(max_r)
+            y = y0
+            while y < y1 {
+                let ly = y - y0
+                let py = y.to(f32) + 0.5 - cy
+                let dst_row = y.to(uint) * cw
+                let x: i32 = x0
+                while x < x1 {
+                    let lx = (x - x0).to(uint)
+                    let sr: u32 = 0; let sg: u32 = 0; let sb: u32 = 0; let cnt: u32 = 0
+                    let k = (ly - rad).max(0)
+                    let kend = (ly + rad).min(rh.to(i32) - 1)
+                    while k <= kend {
+                        let at = (k.to(uint) * rw + lx) * 4
+                        sr += tp[at].to(u32); sg += tp[at + 1].to(u32); sb += tp[at + 2].to(u32)
+                        cnt++
+                        k++
+                    }
+                    let r8 = (sr / cnt).to(u8); let g8 = (sg / cnt).to(u8); let b8 = (sb / cnt).to(u8)
+                    if has_corners {
+                        let d = sdf_rbox(x.to(f32) + 0.5 - cx, py, hw, hh, rtl, rtr, rbr, rbl)
+                        let cov = clamp32(0.5 - d, 0.0, 1.0)
+                        if cov > 0.0 : this.blend_pixel_at((dst_row + x.to(uint)) * 4, r8, g8, b8, clamp32(cov * 255.0 + 0.5, 0.0, 255.0).to(u8))
+                    } else {
+                        let d_at = (dst_row + x.to(uint)) * 4
+                        px[d_at] = r8; px[d_at + 1] = g8; px[d_at + 2] = b8; px[d_at + 3] = 255
+                    }
+                    x++
                 }
-                let r8 = (sr / cnt).to(u8); let g8 = (sg / cnt).to(u8); let b8 = (sb / cnt).to(u8)
-                if has_corners {
-                    let d = sdf_rbox(x.to(f32) + 0.5 - cx, py, hw, hh, rtl, rtr, rbr, rbl)
-                    let cov = clamp32(0.5 - d, 0.0, 1.0)
-                    if cov > 0.0 : this.blend_pixel_at((dst_row + x.to(uint)) * 4, r8, g8, b8, clamp32(cov * 255.0 + 0.5, 0.0, 255.0).to(u8))
-                } else {
-                    let d_at = (dst_row + x.to(uint)) * 4
-                    px[d_at] = r8; px[d_at + 1] = g8; px[d_at + 2] = b8; px[d_at + 3] = 255
-                }
-                x++
+                y++
             }
-            y++
         }
     }
 
@@ -1147,10 +1154,10 @@ fn rasterize_scene_to_canvas(win: Window, canvas: Canvas) {
                 } else {
                     let bytes = item.image_bytes
                     if isset(bytes) {
-                        let dec = image.decode(bytes) !? null
+                        let dec = image.decode(bytes) ! null
                         if isset(dec) : draw_image(item, dec.to_rgba(), canvas)
                     } else if item.text.length > 0 {
-                        let dec = image.read(item.text) !? null
+                        let dec = image.read(item.text) ! null
                         if isset(dec) : draw_image(item, dec.to_rgba(), canvas)
                     }
                 }
@@ -1179,8 +1186,7 @@ fn rasterize_scene_to_canvas(win: Window, canvas: Canvas) {
     canvas.resize(w.to(i32), h.to(i32), scale)
     if w <= 4096 && h <= 4096 : snapshot_canvas = canvas
     rasterize_scene_to_canvas(win, canvas)
-    @unsafe
-    mem.copy_bytes(canvas.pixels.data, out_rgba.data, needed)
+    @unsafe : mem.copy_bytes(canvas.pixels.data, out_rgba.data, needed)
 }
 
 /// Renders a headless (or live) window's scene into an RGBA `image.Image` for snapshot testing.
@@ -1190,7 +1196,7 @@ fn rasterize_scene_to_canvas(win: Window, canvas: Canvas) {
     let ph = round32(win.height * s).to(i32).max(1)
     let canvas = Canvas.new(pw, ph, s)
     rasterize_scene_to_canvas(win, canvas)
-    return image.Image.from_pixels(canvas.width.to(uint), canvas.height.to(uint), 4, canvas.pixels) !? null
+    return image.Image.from_pixels(canvas.width.to(uint), canvas.height.to(uint), 4, canvas.pixels) ! null
 }
 
 fn build_text_alpha_lut(color: Color) [u8 x 256] {

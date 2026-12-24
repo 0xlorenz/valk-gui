@@ -88,12 +88,12 @@ fn dir_class(cp: u32) int {
     while level >= 1 {
         let i: uint = 0
         while i < n {
-            if (levels.get(order.get(i) !? 0) !? 0) < level {
+            if (levels.get(order.get(i) ! 0) ! 0) < level {
                 i++
                 continue
             }
             let j = i
-            while j < n && (levels.get(order.get(j) !? 0) !? 0) >= level : j++
+            while j < n && (levels.get(order.get(j) ! 0) ! 0) >= level : j++
             let a = i
             let b = j - 1
             while a < b {
@@ -107,8 +107,8 @@ fn dir_class(cp: u32) int {
     }
     let out = ByteBuffer.new(text.length + 8)
     each order as at {
-        let cp = cps.get(at) !? ' '.to(u32)
-        if (levels.get(at) !? 0) % 2 == 1 : cp = mirrored(cp)
+        let cp = cps.get(at) ! ' '.to(u32)
+        if (levels.get(at) ! 0) % 2 == 1 : cp = mirrored(cp)
         out.write(codepoint_text(cp))
     }
     return out.to_string()
@@ -124,7 +124,7 @@ fn strong_near(classes: Array[int], i: uint, forward: bool, para: int) int {
             if j == 0 : return para
             j--
         }
-        let c = classes.get(j) !? DIR_N
+        let c = classes.get(j) ! DIR_N
         if c == DIR_L : return DIR_L
         // Numbers inside right-to-left text keep its direction for the neutrals around them
         if c == DIR_R || (c == DIR_NUM && para == DIR_R) : return DIR_R
@@ -232,7 +232,7 @@ fn shape_arabic(cps: Array[u32]) Array[u32] {
     let n = cps.length
     let i: uint = 0
     while i < n {
-        let cp = cps.get(i) !? 0
+        let cp = cps.get(i) ! 0
         let base, forms = arabic_forms(cp)
         if base == 0 {
             out.append(cp)
@@ -241,7 +241,7 @@ fn shape_arabic(cps: Array[u32]) Array[u32] {
         }
         let prev = neighbor(cps, i, false)
         let next_i = neighbor_index(cps, i, true)
-        let next = cps.get(next_i) !? 0
+        let next = cps.get(next_i) ! 0
         let joins_prev = joining(prev) == 4
         // Lam followed by an alef becomes one ligature
         if cp == 0x0644 && next_i < n {
@@ -255,7 +255,7 @@ fn shape_arabic(cps: Array[u32]) Array[u32] {
             if lig != 0 {
                 out.append(joins_prev ? lig + 1 : lig)
                 // Marks between the two stay
-                each i + 1 .. next_i - i - 1 as k : out.append(cps.get(k) !? 0)
+                each i + 1 .. next_i - i - 1 as k : out.append(cps.get(k) ! 0)
                 i = next_i + 1
                 continue
             }
@@ -285,12 +285,12 @@ fn neighbor_index(cps: Array[u32], i: uint, forward: bool) uint {
             if j == 0 : return cps.length
             j--
         }
-        if !arabic_transparent(cps.get(j) !? 0) : return j
+        if !arabic_transparent(cps.get(j) ! 0) : return j
     }
 }
 
 fn neighbor(cps: Array[u32], i: uint, forward: bool) u32 {
-    return cps.get(neighbor_index(cps, i, forward)) !? 0
+    return cps.get(neighbor_index(cps, i, forward)) ! 0
 }
 
 /// Replaces standard Latin typographic ligature sequences (`ffi`, `ffl`, `fi`, `fl`) with their
@@ -320,7 +320,7 @@ fn neighbor(cps: Array[u32], i: uint, forward: bool) u32 {
     /// Maps a visual column index (0..char_count) to a logical UTF-8 byte offset.
     + fn visual_to_logical(visual_idx: uint) uint {
         if visual_idx >= this.visual_to_byte.length : return this.byte_len
-        return this.visual_to_byte.get(visual_idx) !? this.byte_len
+        return this.visual_to_byte.get(visual_idx) ! this.byte_len
     }
 
     /// Moves a caret at `byte_offset` one step visually `right` (true) or left (false).
@@ -387,9 +387,9 @@ fn neighbor(cps: Array[u32], i: uint, forward: bool) u32 {
     while lvl >= 1 {
         let k: uint = 0
         while k < n {
-            if (levels.get(order.get(k) !? 0) !? 0) < lvl { k++; continue }
+            if (levels.get(order.get(k) ! 0) ! 0) < lvl { k++; continue }
             let j = k
-            while j < n && (levels.get(order.get(j) !? 0) !? 0) >= lvl : j++
+            while j < n && (levels.get(order.get(j) ! 0) ! 0) >= lvl : j++
             let a = k; let b = j - 1
             while a < b { order.swap(a, b); a++; b-- }
             k = j
@@ -397,6 +397,6 @@ fn neighbor(cps: Array[u32], i: uint, forward: bool) u32 {
         lvl--
     }
     let vis = Array[uint]{}
-    each order as idx : vis.append(offsets.get(idx) !? 0)
+    each order as idx : vis.append(offsets.get(idx) ! 0)
     return BidiMap{ visual_to_byte: vis, byte_len: logical.length, rtl_base: para == DIR_R }
 }

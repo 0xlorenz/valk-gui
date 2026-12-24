@@ -4,13 +4,6 @@ use valk.core
 use valk.fs
 use valk.sync
 
-extern fn SDL_OpenURL(url: cstring) bool;
-extern fn SDL_GetSystemTheme() i32;
-extern fn SDL_GetDisplays(count: *i32) ?*[u32];
-extern fn SDL_GetDisplayName(display_id: u32) ?cstring;
-extern fn SDL_GetDisplayContentScale(display_id: u32) f32;
-extern fn SDL_free(mem: ?ptr) void;
-
 struct SdlDialogFileFilter {
     name: ?cstring (null)
     pattern: ?cstring (null)
@@ -21,6 +14,9 @@ extern fn SDL_ShowSaveFileDialog(callback: fnptr(?ptr, ?*[?cstring], i32)(), use
 extern fn SDL_ShowOpenFolderDialog(callback: fnptr(?ptr, ?*[?cstring], i32)(), userdata: ?ptr, window: ?ptr, default_location: ?cstring, allow_many: bool) void;
 
 + enum FileDialog { open, save, folder }
+
+/// Severity icon shown by `alert`.
++ enum AlertKind { info, warning, error }
 
 /// An extension filter for native file dialogs, e.g. `FileFilter{ name: "Images", pattern: "png;jpg" }`.
 + struct FileFilter {
@@ -54,27 +50,28 @@ fn ensure_file_dialog_channel() ?sync.Channel[String] {
 }
 
 fn sdl_file_dialog_cb(userdata: ?ptr, filelist: ?*[?cstring], filter: i32) {
-    let ch = file_dialog_channel ?! return
+    let ch = file_dialog_channel ?? return
     let buf = ByteBuffer.new(64)
     if isset(filelist) {
-        @unsafe
-        let i: uint = 0
-        while true {
-            let p = filelist[i]
-            if !isset(p) : break
-            if i > 0 : buf.write_byte(0)
-            buf.write(p.to_string())
-            i++
+        @unsafe {
+            let i: uint = 0
+            while true {
+                let p = filelist[i]
+                if !isset(p) : break
+                if i > 0 : buf.write_byte(0)
+                buf.write(p.to_string())
+                i++
+            }
         }
     }
-    ch.send(buf.to_string()) _
+    ch.send(buf.into_string()) _
     // Wake the main event loop out of SDL_WaitEvent / SDL_WaitEventTimeout
     sdl.push_event(sdl.Event.user(sdl.EVENT_USER))
 }
 
 fn poll_native_file_dialog() bool {
-    let dlg = active_file_dialog ?! return false
-    let ch = file_dialog_channel ?! return false
+    let dlg = active_file_dialog ?? return false
+    let ch = file_dialog_channel ?? return false
     let raw = ch.try_recv() ! return false
     active_file_dialog = null
     let paths = Array[String]{}
@@ -95,28 +92,45 @@ fn poll_native_file_dialog() bool {
 
 /// Returns the OS color scheme preference (light, dark, or unknown).
 + fn system_theme() SystemTheme {
-    let raw = SDL_GetSystemTheme()
-    if raw == 1 : return .light
-    if raw == 2 : return .dark
-    return .unknown
+    return match sdl.get_system_theme() : SystemTheme {
+        .light => .light
+        .dark => .dark
+        default => .unknown
+    }
+}
+
+/// Shows a native modal OS alert message box (blocking). Returns `true` on success.
++ fn alert(title: String, message: String, kind: AlertKind (.info)) bool {
+    let flags: u32 = match kind : u32 {
+        .info => sdl.MESSAGEBOX_INFORMATION
+        .warning => sdl.MESSAGEBOX_WARNING
+        .error => sdl.MESSAGEBOX_ERROR
+    }
+    return sdl.show_simple_message_box(flags, title, message)
+}
+
+/// Shows a native modal OS confirmation dialog with OK/Cancel buttons (blocking).
+/// Returns `true` if the user chose the confirm button.
++ fn confirm(title: String, message: String, ok_label: String ("OK"), cancel_label: String ("Cancel")) bool {
+    let btns = [sdl.MessageBoxButton x 2]{
+        .{ flags: sdl.MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, button_id: 0, text: cancel_label },
+        .{ flags: sdl.MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, button_id: 1, text: ok_label }
+    }
+    let clicked = sdl.show_message_box(sdl.MESSAGEBOX_INFORMATION, title, message, btns) ! return false
+    return clicked == 1
 }
 
 /// Returns information about all connected monitors / displays.
 + fn displays() Array[DisplayInfo] {
     let out = Array[DisplayInfo]{}
-    let count: i32 = 0
     let primary = sdl.get_primary_display()
-    let ids = SDL_GetDisplays(&count)
-    if !isset(ids) || count <= 0 : return out
-    let i: i32 = 0
-    while i < count {
-        @unsafe
-        let id = ids[i.to(uint)]
-        let name_ptr = SDL_GetDisplayName(id)
-        let name = isset(name_ptr) ? name_ptr.to_string() : "Display %{i + 1}"
+    let ids = sdl.get_displays()
+    each ids as id, i {
+        let name = sdl.get_display_name(id)
+        if name.length == 0 : name = "Display %{i + 1}"
         let rb = sdl.get_display_bounds(id) ?? sdl.Rect{}
         let ub = sdl.get_display_usable_bounds(id) ?? rb
-        let scale = SDL_GetDisplayContentScale(id)
+        let scale = sdl.get_display_content_scale(id)
         if scale <= 0 : scale = 1.0
         out.append(.{
             id: id
@@ -126,10 +140,7 @@ fn poll_native_file_dialog() bool {
             scale: scale
             primary: id == primary
         })
-        i++
     }
-    @unsafe
-    SDL_free(ids.@cast(ptr))
     return out
 }
 
@@ -138,8 +149,7 @@ fn poll_native_file_dialog() bool {
 /// `org.freedesktop.portal.OpenURI`) and raises the browser window, with an OS fallback.
 + fn open_url(url: String) bool {
     if url.length == 0 : return false
-    @unsafe
-    if SDL_OpenURL(url.data_cstring) : return true
+    if sdl.open_url(url) : return true
     #if OS == "macos"
     let p = core.Process.start("open", .{ url }, stdout: .discard, stderr: .discard) ! return false
     p.detach() _
@@ -168,7 +178,7 @@ fn escape_applescript(s: String) String {
         else if b >= 0x20 : out.write_byte(b)
         i++
     }
-    return out.to_string()
+    return out.into_string()
 }
 
 fn escape_gvariant_single_quoted(s: String) String {
@@ -184,7 +194,7 @@ fn escape_gvariant_single_quoted(s: String) String {
         else if b >= 0x20 : out.write_byte(b)
         i++
     }
-    return out.to_string()
+    return out.into_string()
 }
 
 fn escape_powershell_single_quoted(s: String) String {
@@ -197,7 +207,7 @@ fn escape_powershell_single_quoted(s: String) String {
         else if b >= 0x20 : out.write_byte(b)
         i++
     }
-    return out.to_string()
+    return out.into_string()
 }
 
 /// Reveals `path` (file or folder) in the operating system's file manager.
@@ -219,7 +229,7 @@ fn escape_powershell_single_quoted(s: String) String {
         "--object-path", "/org/freedesktop/FileManager1",
         "--method", "org.freedesktop.FileManager1.ShowItems",
         "['" + escape_gvariant_single_quoted(uri) + "']", ""
-    }, stdout: .discard, stderr: .discard) !? null
+    }, stdout: .discard, stderr: .discard) ! null
     if isset(dbus) {
         dbus.detach() _
         return true
@@ -231,8 +241,9 @@ fn escape_powershell_single_quoted(s: String) String {
     #end
 }
 
-/// Sends a native desktop notification.
-+ fn notify(title: String, body: String, icon: String ("")) bool {
+/// Sends a native desktop notification, optionally invoking `on_click` when the user clicks it
+/// (supported on Linux via `org.freedesktop.Notifications` D-Bus `ActionInvoked`).
++ fn notify(title: String, body: String, icon: String (""), on_click: ?fn()() (null), app_name: String ("")) bool {
     if title.length == 0 && body.length == 0 : return false
     #if OS == "macos"
     let safe_body = escape_applescript(body)
@@ -249,6 +260,7 @@ fn escape_powershell_single_quoted(s: String) String {
     p.detach() _
     return true
     #else
+    if linux_send_dbus_notification(app_name, title, body, icon, on_click) : return true
     let args = Array[String]{}
     if icon.length > 0 : args.append_many(.{ "-i", icon })
     args.append("--")
@@ -273,22 +285,21 @@ fn escape_powershell_single_quoted(s: String) String {
             active_file_dialog = PendingFileDialog{ done: done }
             let sdl_filters = Array[SdlDialogFileFilter]{}
             each options.filters as f {
-                @unsafe
-                sdl_filters.append(.{ name: f.name.data_cstring, pattern: f.pattern.data_cstring })
+                @unsafe : sdl_filters.append(.{ name: f.name.data_cstring, pattern: f.pattern.data_cstring })
             }
             let loc: ?cstring = null
-            @unsafe
-            if options.default_location.length > 0 : loc = options.default_location.data_cstring
+            @unsafe : if options.default_location.length > 0 : loc = options.default_location.data_cstring
             let nfilters = sdl_filters.length.to(i32)
             let fptr: ?*[SdlDialogFileFilter] = null
-            @unsafe
             if nfilters > 0 : fptr = sdl_filters.data.@cast(*[SdlDialogFileFilter])
-            if kind == .open {
-                SDL_ShowOpenFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc, options.allow_many)
-            } else if kind == .save {
-                SDL_ShowSaveFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc)
-            } else {
-                SDL_ShowOpenFolderDialog(sdl_file_dialog_cb, null, win_ptr, loc, options.allow_many)
+            @unsafe {
+                if kind == .open {
+                    SDL_ShowOpenFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc, options.allow_many)
+                } else if kind == .save {
+                    SDL_ShowSaveFileDialog(sdl_file_dialog_cb, null, win_ptr, fptr, nfilters, loc)
+                } else {
+                    SDL_ShowOpenFolderDialog(sdl_file_dialog_cb, null, win_ptr, loc, options.allow_many)
+                }
             }
             win.request_frame()
             return
@@ -307,7 +318,7 @@ fn escape_powershell_single_quoted(s: String) String {
 /// cancelled or the system has no dialog program.
 + fn choose_file(win: Window, done: fn(String)(), kind: FileDialog (.open), title: String ("")) {
     choose_files(win, fn(paths: Array[String]) {
-        done(paths.get(0) !? "")
+        done(paths.get(0) ! "")
     }, kind, .{ title: title })
 }
 
@@ -316,13 +327,13 @@ fn escape_powershell_single_quoted(s: String) String {
 + fn load_image_async(win: Window, path: String, done: fn(?image.Image)()) {
     let p: atomic String = path
     win.spawn[String](fn() String {
-        return fs.read(p) !? ""
+        return fs.read(p) ! ""
     }, fn(bytes: String) {
         if bytes.length == 0 {
             done(null)
             return
         }
-        let img = image.decode(bytes) !? null
+        let img = image.decode(bytes) ! null
         done(isset(img) ? img.to_rgba() : null)
     }) ! done(null)
 }

@@ -19,19 +19,20 @@ value WIN_EVENT_OBJECT_LIVE_REGION_CHANGED (0x8019)
 fn a11y_announce_os(text: String) {
     if text.length == 0 || !isset(active_sdl_window_ptr) : return
     #if OS == "macos"
-    let ns_app = msg0(mac_cls("NSApplication"), mac_sel("sharedApplication"))
-    if !isset(ns_app) : return
-    let key = ns_string("NSAccessibilityAnnouncementKey")
-    let val = ns_string(text)
-    let dict = msg2_ptr(mac_cls("NSDictionary"), mac_sel("dictionaryWithObject:forKey:"), val, key)
-    let notif = ns_string("NSAccessibilityAnnouncementRequested")
-    post_ns_a11y_notif(ns_app, notif, dict)
+    @unsafe {
+        let ns_app = msg0(mac_cls("NSApplication"), mac_sel("sharedApplication"))
+        if !isset(ns_app) : return
+        let key = ns_string("NSAccessibilityAnnouncementKey")
+        let val = ns_string(text)
+        let dict = msg2_ptr(mac_cls("NSDictionary"), mac_sel("dictionaryWithObject:forKey:"), val, key)
+        let notif = ns_string("NSAccessibilityAnnouncementRequested")
+        post_ns_a11y_notif(ns_app, notif, dict)
+    }
     #elif OS == "win"
-    @unsafe
-    NotifyWinEvent(WIN_EVENT_OBJECT_LIVE_REGION_CHANGED, null, -4, 0)
+    @unsafe : NotifyWinEvent(WIN_EVENT_OBJECT_LIVE_REGION_CHANGED, null, -4, 0)
     #else
     // Only invoke speech-dispatcher when the user explicitly opted into OS screen-reader output
-    let active = core.getenv("VALK_GUI_A11Y") !? ""
+    let active = core.getenv("VALK_GUI_A11Y") ! ""
     if active == "" || active == "0" : return
     let p = core.Process.start("spd-say", .{ "-e", "--", text }, stdout: .discard, stderr: .discard) ! return
     p.detach() _
@@ -42,14 +43,14 @@ fn a11y_announce_os(text: String) {
 extern fn NSAccessibilityPostNotificationWithUserInfo(element: ?ptr, notification: ?ptr, user_info: ?ptr) void;
 
 fn msg2_ptr(obj: ?ptr, sel: ?ptr, a: ?ptr, b: ?ptr) ?ptr {
-    @unsafe
-    let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr, ?ptr)(?ptr))
-    return f(obj, sel, a, b)
+    @unsafe {
+        let f = objc_msgSend.@cast(fnptr(?ptr, ?ptr, ?ptr, ?ptr)(?ptr))
+        return f(obj, sel, a, b)
+    }
 }
 
 fn post_ns_a11y_notif(elem: ?ptr, notif: ?ptr, info: ?ptr) {
-    @unsafe
-    NSAccessibilityPostNotificationWithUserInfo(elem, notif, info)
+    @unsafe : NSAccessibilityPostNotificationWithUserInfo(elem, notif, info)
 }
 #end
 
@@ -109,7 +110,7 @@ fn post_ns_a11y_notif(elem: ?ptr, notif: ?ptr, info: ?ptr) {
 + fn accessibility_nodes_to_json(nodes: Array[AccessibleNode]) String {
     let out = ByteBuffer.new(nodes.length * 96 + 2)
     accessibility_nodes_to_json_into(nodes, out)
-    return out.to_string()
+    return out.into_string()
 }
 
 fn json_esc_into(s: String, out: ByteBuffer) {
@@ -138,7 +139,7 @@ fn json_esc_into(s: String, out: ByteBuffer) {
 fn json_esc(s: String) String {
     let out = ByteBuffer.new(s.length)
     json_esc_into(s, out)
-    return out.to_string()
+    return out.into_string()
 }
 
 extend Window {

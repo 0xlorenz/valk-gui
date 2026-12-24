@@ -74,7 +74,7 @@ class Face {
             this.ascii[cp.to(uint)] = g
             return g
         }
-        let cached = this.glyphs.get(cp) !? null
+        let cached = this.glyphs.get(cp) ! null
         if isset(cached) : return cached
         if this.glyphs.length >= 2048 : this.glyphs.clear()
         let color_g = this.ttf.rasterize_color_emoji(this.ttf.glyph_index(cp), this.px)
@@ -142,10 +142,10 @@ class Fonts {
     fn face(font: ResolvedFont, fallback: uint) Face {
         let size_key = round32(font.size * 8).to(u64)
         let key = fallback == 0 ? font_key(font, size_key) : (fallback.to(u64) << 40) + (font.weight.to(u64) << 32) + size_key
-        let cached = this.faces.get(key) !? null
+        let cached = this.faces.get(key) ! null
         if isset(cached) : return cached
 
-        let ttf = fallback == 0 ? this.family_ttf(font.name, font.weight, font.italic) : this.file_ttf(this.fallbacks.get(fallback - 1) !? "")
+        let ttf = fallback == 0 ? this.family_ttf(font.name, font.weight, font.italic) : this.file_ttf(this.fallbacks.get(fallback - 1) ! "")
         if !ttf.valid : ttf = this.builtin_ttf(font.weight, font.italic)
 
         let ratio, ascent = ttf_metrics(ttf)
@@ -190,7 +190,7 @@ class Fonts {
 
     - fn ordered(text: String) String {
         if !has_rtl(text) : return text
-        let cached = this.visual.get(text) !? null
+        let cached = this.visual.get(text) ! null
         if isset(cached) : return cached
         if this.visual.length > 4000 : this.visual.clear()
         let v = visual_text(text)
@@ -209,7 +209,7 @@ class Fonts {
 
     fn text_lut(color: Color) [u8 x 256] {
         let key: u32 = color.r.to(u32) | (color.g.to(u32) << 8) | (color.b.to(u32) << 16) | (color.a.to(u32) << 24)
-        let cached = this.lut_cache.get(key) !? null
+        let cached = this.lut_cache.get(key) ! null
         if isset(cached) : return cached
         if this.lut_cache.length >= 64 : this.lut_cache.clear()
         let lut = build_text_alpha_lut(color)
@@ -319,7 +319,7 @@ class Fonts {
 
     - fn family_ttf(name: String, weight: FontWeight, italic: bool) TtfFont {
         if name == "" : return this.builtin_ttf(weight, italic)
-        let win = this.window ?! return this.builtin_ttf(weight, italic)
+        let win = this.window ?? return this.builtin_ttf(weight, italic)
         let best: ?String = null
         let best_distance: int = 1000
         each win.fonts as f {
@@ -337,7 +337,7 @@ class Fonts {
 
     - fn builtin_ttf(weight: FontWeight, italic: bool) TtfFont {
         let key = italic ? "__builtin_italic" : "__builtin_" + weight.to(int)
-        let cached = this.parsed.get(key) !? null
+        let cached = this.parsed.get(key) ! null
         if isset(cached) : return cached
         let ttf = TtfFont.parse(builtin_font(weight, italic))
         this.parsed.set(key, ttf)
@@ -346,9 +346,9 @@ class Fonts {
 
     - fn file_ttf(path: String) TtfFont {
         if path.length == 0 : return TtfFont{ data: "" }
-        let cached = this.parsed.get(path) !? null
+        let cached = this.parsed.get(path) ! null
         if isset(cached) : return cached
-        let data = fs.read(path) !? ""
+        let data = fs.read(path) ! ""
         let ttf = TtfFont.parse(data)
         this.parsed.set(path, ttf)
         return ttf

@@ -22,7 +22,7 @@ struct TextSelection {
 
 /// Resolves a hit node to its selectable text node, if any.
 fn selectable_text_node(hit: ?Div) ?Div {
-    let n = hit ?! return null
+    let n = hit ?? return null
     if n.kind == .text && n.text_selectable : return n
     if n.kind == .div && n.child_nodes.length == 1 {
         let only = n.child_nodes.get(0) !!
@@ -39,7 +39,7 @@ extend Window {
     /// Returns the currently selected text from a `.selectable()` element, or "".
     + fn selected_text() String {
         if !this.text_sel.has_selection() : return ""
-        let node = this.node_by_key(this.text_sel.key) ?! return ""
+        let node = this.node_by_key(this.text_sel.key) ?? return ""
         let lines = node_text_lines(node)
         if lines.length == 0 : return ""
         let sl, sc, el, ec = this.text_sel.ordered()
@@ -122,7 +122,7 @@ extend Window {
             return
         }
         if this.click_count == 2 {
-            let line = lines.get(line_idx) !? ""
+            let line = lines.get(line_idx) ! ""
             this.text_sel = TextSelection{
                 key: node.key
                 anchor_line: line_idx
@@ -176,7 +176,7 @@ extend Window {
             return true
         }
         if modifiers.secondary && key == .a {
-            let node = this.node_by_key(this.text_sel.key) ?! return false
+            let node = this.node_by_key(this.text_sel.key) ?? return false
             let lines = node_text_lines(node)
             if lines.length == 0 : return false
             let last_l = lines.length - 1

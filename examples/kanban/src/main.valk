@@ -92,7 +92,7 @@ class Board is gui.Render {
         let count = win.transition("count-%ci", column.cards.length.to(f32), 0.4)
         return gui.div().w(280).flex_shrink_0().p(12).gap(12).rounded(12).bg(t.surface).border(1).border_color(t.border)
             .drag_over(fn(s) { s.border_color(accent).bg(t.elevated) })
-            .on_drop(fn(payload) { this.move_card(payload.to(uint) !? 0, ci) })
+            .on_drop(fn(payload) { this.move_card(payload.to(uint) ! 0, ci) })
             .child(gui.div().flex().items_center().gap(8)
                 .child(gui.div().size(10).rounded_full().bg(accent))
                 .child(gui.div().font_semibold().child(column.name))
@@ -108,7 +108,7 @@ class Board is gui.Render {
         let colors = Array[u32]{ 0x64748b, 0x3b82f6, 0xf59e0b, 0xef4444 }
         let people = Array[String]{ "Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds" }
         let people_colors = Array[u32]{ 0xf97316, 0x8b5cf6, 0x10b981, 0x0ea5e9 }
-        let priority = PRIORITIES.split(",").get(card.priority) !? ""
+        let priority = PRIORITIES.split(",").get(card.priority) ! ""
         let dragged = win.dragging() == card.id.to(String)
         let body = gui.div().id("card-%{card.id}").p(12).gap(8).rounded(8).bg(t.background).border(1).border_color(t.border)
             .flex_shrink_0().cursor(.move).when(dragged, fn(d) { d.opacity(0.35) })
@@ -131,15 +131,15 @@ class Board is gui.Render {
             body.child(gui.div().text_sm().text_color(t.muted).line_height(1.45).child(card.notes))
         }
         return body.child(gui.div().flex().items_center().gap(8)
-            .child(gui.badge(priority, gui.rgb(colors.get(card.priority) !? 0)))
+            .child(gui.badge(priority, gui.rgb(colors.get(card.priority) ! 0)))
             .child(gui.div().flex_1())
-            .child(gui.avatar(people.get(card.owner) !? "?", gui.rgb(people_colors.get(card.owner) !? 0), 24).tooltip(people.get(card.owner) !? "")))
+            .child(gui.avatar(people.get(card.owner) ! "?", gui.rgb(people_colors.get(card.owner) ! 0), 24).tooltip(people.get(card.owner) ! "")))
     }
 
     fn card_menu(win: gui.Window) gui.Div {
         let items = Array[gui.MenuItem]{
             gui.MenuItem.new("Edit", fn() {
-                let found = this.find(this.menu_card) ?! return
+                let found = this.find(this.menu_card) ?? return
                 this.open_editor(win, found[0].id, found[1])
             }).with_icon(.edit)
         }
@@ -212,7 +212,7 @@ class Board is gui.Render {
     }
 
     fn move_card(id: uint, to: uint) {
-        let found = this.find(id) ?! return
+        let found = this.find(id) ?? return
         let card, from = found
         if from == to : return
         let source = this.columns.get(from) ! return

@@ -381,10 +381,10 @@ class Layout {
         each lines as line, li {
             let count = line.length
             let container_main = main_def >= 0 ? main_def : main_content
-            let container_cross = line_cross.get(li) !? 0
+            let container_cross = line_cross.get(li) ! 0
             // Content too large for a centered or end-aligned box overflows on both sides or the
             // start, as in CSS, except in a scroll container
-            let free_main = container_main - (line_main.get(li) !? 0)
+            let free_main = container_main - (line_main.get(li) ! 0)
             if (row ? s.overflow_x : s.overflow_y) == .scroll : free_main = free_main.max(0)
             let remaining = free_main.max(0)
             let lead: f32 = 0

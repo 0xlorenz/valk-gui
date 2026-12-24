@@ -103,7 +103,7 @@ test "Audit: render_scene_image renders text and render_scene_into validates & r
     let win = gui.headless(view(fn(win) {
         return gui.div().size_full().p(10).text_color(gui.white()).text_2xl().child("HELLO")
     }), 200, 80, gui.Theme.dark())
-    let img = gui.render_scene_image(win) ?! { assert(false); return }
+    let img = gui.render_scene_image(win) ?? { assert(false); return }
     assert(img.width == 200 && img.height == 80)
     // Verify text pixels were actually rasterized (brighter than dark background)
     let bg = win.theme.background
@@ -141,7 +141,7 @@ test "Audit: large hero glyph > 512px rasterizes without being dropped" {
     let win = gui.headless(view(fn(win) {
         return gui.div().size_full().text_color(gui.white()).text_size(600).child("A")
     }), 700, 700, gui.Theme.dark())
-    let img = gui.render_scene_image(win) ?! { assert(false); return }
+    let img = gui.render_scene_image(win) ?? { assert(false); return }
     let bg = win.theme.background
     let lit: uint = 0
     let i: uint = 0
@@ -187,7 +187,7 @@ test "Audit: img_bytes_view, Painter.polyline_view, Painter.image_from, invalida
     let seed = gui.headless(view(fn(win) {
         return gui.div().size_full().bg(gui.rgb(0x3b82f6))
     }), 12, 8)
-    let src_img = gui.render_scene_image(seed) ?! { assert(false); return }
+    let src_img = gui.render_scene_image(seed) ?? { assert(false); return }
     let png = src_img.encode_png()
     let raw = [u8]{ 0 x png.length }
     let i: uint = 0
@@ -318,7 +318,7 @@ test "Audit: Table O(N log N) merge sort, set_rows invalidation, and synced hori
     // Horizontal scroll shifts rows and syncs header
     assert(win.scroll_to(tbl.id + "/rows", 80, 0))
     win.draw()
-    let rows_node = win.find(tbl.id + "/rows") ?! { assert(false); return }
+    let rows_node = win.find(tbl.id + "/rows") ?? { assert(false); return }
     assert(same(rows_node.scroll_x, 80))
 }
 
@@ -415,7 +415,7 @@ test "Audit: Popover arrow indicator, Tooltip measured placement, and PanelStack
     let tb = bounds(win, "tipbtn")
     win.move_to(tb.center.x, tb.center.y)
     win.advance(0.6)
-    let tip_txt = win.scene.find_text("Short tip") ?! { assert(false); return }
+    let tip_txt = win.scene.find_text("Short tip") ?? { assert(false); return }
     assert(tip_txt.bounds.bottom <= tb.y)
 }
 

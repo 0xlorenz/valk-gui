@@ -4,13 +4,12 @@ use valk.core
 use valk.fs
 
 extern fn SDL_GetWindowFromID(id: u32) ?ptr;
-extern fn SDL_SetWindowAlwaysOnTop(window: ?ptr, on_top: bool) bool;
-extern fn SDL_GetPrimarySelectionText() ?cstring;
-extern fn SDL_SetPrimarySelectionText(text: ?cstring) bool;
 extern fn SDL_GetClipboardData(mime_type: ?cstring, size: *uint) ?ptr;
-extern fn SDL_HasClipboardData(mime_type: ?cstring) bool;
 extern fn SDL_SetClipboardData(callback: ?fnptr(?ptr, ?cstring, *[uint])(?ptr), cleanup: ?fnptr(?ptr)(), userdata: ?ptr, mime_types: ?*[?cstring], num_mime_types: uint) bool;
 extern fn SDL_SetWindowHitTest(window: ?ptr, callback: ?fnptr(?ptr, *[sdl.Point], ?ptr)(i32), callback_data: ?ptr) bool;
+extern fn SDL_free(mem: ?ptr) void;
+
+@shared CLIPBOARD_IMAGE_MIMES: [String x 5] (.{ "image/png", "image/bmp", "image/jpeg", "image/webp", "image/gif" })
 
 class ClipboardPayload {
     png: String ("")
@@ -30,10 +29,9 @@ fn sdl_clipboard_data_cb(userdata: ?ptr, mime_type: ?cstring, size: *[uint]) ?pt
     if m == "image/png" : data = p.png
     else if m == "image/bmp" : data = p.bmp
     else if m == "text/html" : data = p.html
-    else if m == "text/plain" || m == "text/plain;charset=utf-8" : data = p.plain
+    else if m == "text/plain" || m == "text/plain;charset=utf-8" || m == "UTF8_STRING" || m == "STRING" || m == "TEXT" : data = p.plain
     if data.length == 0 : return null
-    @unsafe
-    size[0] = data.length
+    @unsafe : size[0] = data.length
     return data.data.@cast(?ptr)
 }
 
@@ -69,7 +67,7 @@ fn decode_file_uri(uri: String) String {
         out.write_byte(rest[i])
         i++
     }
-    let decoded = out.to_string()
+    let decoded = out.into_string()
     #if OS == "win"
     if decoded.length >= 3 && decoded[0] == '/' && decoded[2] == ':' {
         return decoded.range(1, decoded.length - 1)
@@ -78,8 +76,6 @@ fn decode_file_uri(uri: String) String {
     return decoded
 }
 
-value SDL_EVENT_SYSTEM_THEME_CHANGED (0x105)
-
 global active_hit_test_win: ?Window (null)
 global hit_test_windows: HashMap[uint, Window] (.{})
 
@@ -87,12 +83,11 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     let win: ?Window = null
     if isset(sdl_w) {
         let key = sdl_w.@cast(uint)
-        win = hit_test_windows.get(key) !? null
+        win = hit_test_windows.get(key) ! null
     }
     if !isset(win) : win = active_hit_test_win
-    let w = win ?! return 0
-    @unsafe
-    let pt = area[0]
+    let w = win ?? return 0
+    let pt = { @unsafe : <- area[0] }
     return match w.hit_test_region(pt.x.to(f32), pt.y.to(f32)) : i32 {
         .normal => 0
         .draggable => 1
@@ -128,6 +123,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     }
 
     apply_window_icon(sdl_win, options)
+    if options.opacity < 1.0 : sdl_win.set_opacity(clamp32(options.opacity, 0.0, 1.0))
     sdl_win.set_minimum_size(options.min_width, options.min_height)
     if options.max_width > 0 && options.max_height > 0 {
         sdl_win.set_maximum_size(options.max_width, options.max_height)
@@ -164,7 +160,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     }
 
     // Create 2D renderer; automatically falls back to software on GPU-less VMs if needed
-    let ren_opt = sdl.Renderer.create(sdl_win) !? null
+    let ren_opt = sdl.Renderer.create(sdl_win) ! null
     let ren = ren_opt ?? (sdl.Renderer.create(sdl_win, "software") ! throw .init)
     defer { ren.destroy() }
     if !hidden : ren.set_vsync(1)
@@ -205,9 +201,12 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     win.max_width = options.max_width
     win.max_height = options.max_height
     win.always_on_top = options.always_on_top
+    win.resizable = options.resizable
+    win.opacity = clamp32(options.opacity, 0.0, 1.0)
     win.maximized = sdl_win.is_maximized()
     win.minimized = sdl_win.is_minimized()
-    win.fullscreen = (sdl_win.flags() & sdl.WINDOW_FULLSCREEN) != 0
+    win.hidden = sdl_win.is_hidden()
+    win.fullscreen = sdl_win.is_fullscreen()
     win.display_id = sdl_win.display_id()
     win.normal_width = (options.maximized || options.fullscreen) ? options.width.to(f32) : lw.to(f32)
     win.normal_height = (options.maximized || options.fullscreen) ? options.height.to(f32) : lh.to(f32)
@@ -228,15 +227,14 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     if !options.decorated {
         active_hit_test_win = win
         if isset(raw_win) : hit_test_windows.set(raw_win.@cast(uint), win)
-        @unsafe
-        SDL_SetWindowHitTest(raw_win, sdl_window_hit_test_cb, null)
+        @unsafe : SDL_SetWindowHitTest(raw_win, sdl_window_hit_test_cb, null)
     }
     defer {
         if isset(raw_win) : hit_test_windows.remove(raw_win.@cast(uint))
     }
 
     let shot: ?String = options.screenshot.length > 0 ? options.screenshot : env_screenshot()
-    let shot_after = (core.getenv("VALK_GUI_SCREENSHOT_AFTER") !? "0").to(f64) !? 0
+    let shot_after = (core.getenv("VALK_GUI_SCREENSHOT_AFTER") ! "0").to(f64) ! 0
     let start_ns = sdl.get_ticks_ns()
     let input = SdlInput{}
     defer { input.destroy() }
@@ -247,6 +245,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
     let running = true
     let need_draw = true
 
+    let ev = sdl.Event{}
     while running && !win.quit_requested {
         let frame_start_ns = sdl.get_ticks_ns()
         win.time = (frame_start_ns - start_ns).to(f64) / 1000000000.0
@@ -255,8 +254,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
         if warmup_frames > 0 : warmup_frames--
 
         // Drain all pending SDL events
-        while true {
-            let ev = sdl.poll_event() ?! break
+        while sdl.poll_event_into(&ev) {
             if handle_event(ev, win, sdl_win, input) {
                 changed = true
             }
@@ -268,7 +266,9 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
         }
         if !running || win.quit_requested : break
 
-        // Drain runtime window control commands
+        // Drain runtime window control commands & native tray events
+        poll_trays()
+        if !running || win.quit_requested : break
         if win.pending_cmds.length > 0 {
             apply_window_cmds(win, sdl_win)
             changed = true
@@ -318,18 +318,20 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
             win.ime_area_changed = false
         }
 
-        if !changed && !win.frame_requested && !win.dirty {
+        if !changed && !win.frame_requested && !win.dirty && win.pending_cmds.length == 0 {
             // Sleep until input or next timer/task tick
-            let ev: ?sdl.Event = null
+            let has_tray = has_active_trays()
+            let got = false
             if win.busy() {
                 let wait_ms = compute_wait_ms(win.next_due(), win.time)
-                ev = sdl.wait_event_timeout(wait_ms)
-            } else if isset(active_file_dialog) {
-                ev = sdl.wait_event_timeout(50)
+                if has_tray || win.hidden : wait_ms = wait_ms.min(50)
+                got = sdl.wait_event_timeout_into(&ev, wait_ms)
+            } else if isset(active_file_dialog) || has_tray || win.hidden {
+                got = sdl.wait_event_timeout_into(&ev, 50)
             } else {
-                ev = sdl.wait_event()
+                got = sdl.wait_event_into(&ev)
             }
-            if isset(ev) {
+            if got {
                 if handle_event(ev, win, sdl_win, input) : need_draw = true
                 if ev.type == sdl.EVENT_QUIT || ev.type == sdl.EVENT_WINDOW_CLOSE_REQUESTED {
                     if win.request_close() {
@@ -341,7 +343,12 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
         }
 
         win.frame_requested = false
+        if win.hidden && !isset(shot) && warmup_frames == 0 {
+            win.dirty = false
+            continue
+        }
         win.draw()
+        if win.hidden && !isset(shot) : continue
         input.set_cursor(win.cursor)
 
         if isset(gpu) && !isset(shot) && gpu.supports_scene(win.scene) {
@@ -364,7 +371,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
         }
 
         if isset(shot) && win.frames >= 3 && win.time >= shot_after {
-            let img = image.Image.from_pixels(canvas.width.to(uint), canvas.height.to(uint), 4, canvas.pixels) !? null
+            let img = image.Image.from_pixels(canvas.width.to(uint), canvas.height.to(uint), 4, canvas.pixels) ! null
             if isset(img) : img.write(shot) _
             break
         }
@@ -373,7 +380,7 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
         let recreate = !isset(tex) || tex.width != canvas.width || tex.height != canvas.height
         if recreate {
             if isset(tex) : tex.destroy()
-            let t = ren.create_texture(sdl.PIXELFORMAT_RGBA32, .streaming, canvas.width, canvas.height) !? null
+            let t = ren.create_texture(sdl.PIXELFORMAT_RGBA32, .streaming, canvas.width, canvas.height) ! null
             if isset(t) {
                 t.set_scale_mode(.nearest)
                 t.set_blend_mode(sdl.BLENDMODE_NONE)
@@ -390,7 +397,8 @@ fn sdl_window_hit_test_cb(sdl_w: ?ptr, area: *[sdl.Point], data: ?ptr) i32 {
 
     win.maximized = sdl_win.is_maximized()
     win.minimized = sdl_win.is_minimized()
-    win.fullscreen = (sdl_win.flags() & sdl.WINDOW_FULLSCREEN) != 0
+    win.hidden = sdl_win.is_hidden()
+    win.fullscreen = sdl_win.is_fullscreen()
     let on_close = options.on_close
     if isset(on_close) : on_close(win)
 }
@@ -405,13 +413,35 @@ fn apply_window_cmds(win: Window, sdl_win: sdl.Window) {
             .restore => sdl_win.restore()
             .raise => sdl_win.raise()
             .focus => sdl_win.raise()
+            .hide => sdl_win.hide()
+            .show => {
+                sdl_win.show()
+                sdl_win.raise()
+            }
             .set_size => sdl_win.set_size(cmd.a, cmd.b)
             .set_position => sdl_win.set_position(cmd.a, cmd.b)
             .set_min_size => sdl_win.set_minimum_size(cmd.a, cmd.b)
             .set_max_size => sdl_win.set_maximum_size(cmd.a, cmd.b)
-            .set_always_on_top => {
-                @unsafe
-                SDL_SetWindowAlwaysOnTop(SDL_GetWindowFromID(sdl_win.id()), cmd.flag)
+            .set_always_on_top => sdl_win.set_always_on_top(cmd.flag)
+            .set_opacity => sdl_win.set_opacity(cmd.f)
+            .set_resizable => sdl_win.set_resizable(cmd.flag)
+            .set_decorated => sdl_win.set_bordered(cmd.flag)
+            .flash => {
+                let op: sdl.FlashOperation = cmd.a == 0 ? .cancel : (cmd.a == 2 ? .until_focused : .briefly)
+                sdl_win.flash(op)
+            }
+            .set_progress => {
+                let st: sdl.ProgressState = match cmd.a : sdl.ProgressState {
+                    1 => .indeterminate
+                    2 => .normal
+                    3 => .paused
+                    4 => .error
+                    default => .none
+                }
+                sdl_win.set_progress_state(st)
+                if st == .normal || st == .paused || st == .error {
+                    sdl_win.set_progress_value(cmd.f)
+                }
             }
         }
     }
@@ -420,7 +450,7 @@ fn apply_window_cmds(win: Window, sdl_win: sdl.Window) {
 
 fn handle_event(ev: sdl.Event, win: Window, sdl_win: sdl.Window, input: SdlInput) bool {
     let t = ev.type
-    if t == SDL_EVENT_SYSTEM_THEME_CHANGED {
+    if t == sdl.EVENT_SYSTEM_THEME_CHANGED {
         let cb = win.on_system_theme_change
         if isset(cb) : cb(system_theme())
         return true
@@ -443,10 +473,15 @@ fn handle_event(ev: sdl.Event, win: Window, sdl_win: sdl.Window, input: SdlInput
         win.minimized = true
         return false
     }
+    if t == sdl.EVENT_WINDOW_HIDDEN {
+        win.hidden = true
+        return false
+    }
     if t == sdl.EVENT_WINDOW_EXPOSED || t == sdl.EVENT_WINDOW_SHOWN || t == sdl.EVENT_WINDOW_RESIZED || t == sdl.EVENT_WINDOW_PIXEL_SIZE_CHANGED || t == sdl.EVENT_WINDOW_DISPLAY_SCALE_CHANGED {
         win.maximized = sdl_win.is_maximized()
         win.minimized = sdl_win.is_minimized()
-        win.fullscreen = (sdl_win.flags() & sdl.WINDOW_FULLSCREEN) != 0
+        win.hidden = sdl_win.is_hidden()
+        win.fullscreen = sdl_win.is_fullscreen()
         return true
     }
     if t == sdl.EVENT_WINDOW_MAXIMIZED || t == sdl.EVENT_WINDOW_RESTORED {
@@ -573,14 +608,14 @@ fn handle_event(ev: sdl.Event, win: Window, sdl_win: sdl.Window, input: SdlInput
 fn apply_window_icon(sdl_win: sdl.Window, options: WindowOptions) {
     let decoded: ?image.Image = null
     if options.icon.length > 0 && fs.is_file(options.icon) {
-        decoded = image.read(options.icon) !? null
+        decoded = image.read(options.icon) ! null
     } else if options.icon_png.length > 0 {
-        decoded = image.decode(options.icon_png) !? null
+        decoded = image.decode(options.icon_png) ! null
     }
-    let img = decoded ?! return
+    let img = decoded ?? return
     let rgba = img.to_rgba()
     if rgba.width > 256 || rgba.height > 256 {
-        rgba = rgba.resize(256, 256) !? rgba
+        rgba = rgba.resize(256, 256) ! rgba
     }
     sdl_win.set_icon_rgba(rgba.width.to(i32), rgba.height.to(i32), rgba.pixels)
 }
@@ -646,30 +681,44 @@ class SdlPlatform is Platform {
     }
 
     fn clipboard() String { return sdl.get_clipboard_text() }
-    fn set_clipboard(text: String) { sdl.set_clipboard_text(text) }
-
-    fn primary_selection() String {
-        let p = SDL_GetPrimarySelectionText()
-        if !isset(p) : return ""
-        let s = p.to_string()
-        @unsafe
-        SDL_free(p.@cast(ptr))
-        return s
+    fn set_clipboard(text: String) {
+        if text.length == 0 {
+            sdl.set_clipboard_text("")
+            return
+        }
+        let id = next_clipboard_payload_id
+        next_clipboard_payload_id++
+        clipboard_payloads.set(id, ClipboardPayload{ plain: text })
+        let mimes = [?cstring x 5]{ null, null, null, null, null }
+        @unsafe {
+            mimes[0] = "text/plain;charset=utf-8".data_cstring
+            mimes[1] = "text/plain".data_cstring
+            mimes[2] = "UTF8_STRING".data_cstring
+            mimes[3] = "STRING".data_cstring
+            mimes[4] = "TEXT".data_cstring
+            if !SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 5) {
+                clipboard_payloads.remove(id)
+                sdl.set_clipboard_text(text)
+            }
+        }
+        #if OS == "linux"
+        linux_sync_klipper_clipboard(text)
+        #end
     }
 
-    fn set_primary_selection(text: String) {
-        @unsafe
-        SDL_SetPrimarySelectionText(text.data_cstring)
-    }
+    fn primary_selection() String { return sdl.get_primary_selection_text() }
+
+    fn set_primary_selection(text: String) { sdl.set_primary_selection_text(text) }
 
     fn clipboard_html() String {
         let size: uint = 0
-        @unsafe
-        let data = SDL_GetClipboardData("text/html".data_cstring, &size)
+        let data = { @unsafe : <- SDL_GetClipboardData("text/html".data_cstring, &size) }
         if isset(data) {
-            let s = size > 0 ? ptr_to_string(data, size) : ""
-            @unsafe
-            SDL_free(data)
+            let s = ""
+            @unsafe {
+                if size > 0 : s = ptr_to_string(data, size)
+                SDL_free(data)
+            }
             if s.length > 0 : return s
         }
         return this.html_clip
@@ -682,28 +731,27 @@ class SdlPlatform is Platform {
         next_clipboard_payload_id++
         clipboard_payloads.set(id, ClipboardPayload{ html: html, plain: plain })
         let mimes = [?cstring x 3]{ null, null, null }
-        @unsafe
-        mimes[0] = "text/html".data_cstring
-        @unsafe
-        mimes[1] = "text/plain;charset=utf-8".data_cstring
-        @unsafe
-        mimes[2] = "text/plain".data_cstring
-        @unsafe
-        if !SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 3) {
-            clipboard_payloads.remove(id)
-            sdl.set_clipboard_text(plain)
+        @unsafe {
+            mimes[0] = "text/html".data_cstring
+            mimes[1] = "text/plain;charset=utf-8".data_cstring
+            mimes[2] = "text/plain".data_cstring
+            if !SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 3) {
+                clipboard_payloads.remove(id)
+                sdl.set_clipboard_text(plain)
+            }
         }
     }
 
     fn clipboard_files() Array[String] {
         let out = Array[String]{}
         let size: uint = 0
-        @unsafe
-        let data = SDL_GetClipboardData("text/uri-list".data_cstring, &size)
+        let data = { @unsafe : <- SDL_GetClipboardData("text/uri-list".data_cstring, &size) }
         if isset(data) {
-            let raw = size > 0 ? ptr_to_string(data, size) : ""
-            @unsafe
-            SDL_free(data)
+            let raw = ""
+            @unsafe {
+                if size > 0 : raw = ptr_to_string(data, size)
+                SDL_free(data)
+            }
             each raw.split("\n") as line {
                 let t = line.trim()
                 if t.starts_with("file://") {
@@ -716,24 +764,24 @@ class SdlPlatform is Platform {
     }
 
     fn has_clipboard_image() bool {
-        each Array[String]{ "image/png", "image/bmp", "image/jpeg", "image/webp", "image/gif" } as mime {
-            @unsafe
-            if SDL_HasClipboardData(mime.data_cstring) : return true
+        each CLIPBOARD_IMAGE_MIMES as mime {
+            if sdl.has_clipboard_data(mime) : return true
         }
         return false
     }
 
     fn clipboard_image() ?image.Image {
-        each Array[String]{ "image/png", "image/bmp", "image/jpeg", "image/webp", "image/gif" } as mime {
+        each CLIPBOARD_IMAGE_MIMES as mime {
             let size: uint = 0
-            @unsafe
-            let data = SDL_GetClipboardData(mime.data_cstring, &size)
+            let data = { @unsafe : <- SDL_GetClipboardData(mime.data_cstring, &size) }
             if isset(data) {
-                let raw = size > 0 ? ptr_to_string(data, size) : ""
-                @unsafe
-                SDL_free(data)
+                let raw = ""
+                @unsafe {
+                    if size > 0 : raw = ptr_to_string(data, size)
+                    SDL_free(data)
+                }
                 if raw.length > 0 {
-                    let decoded = image.decode(raw) !? null
+                    let decoded = image.decode(raw) ! null
                     if isset(decoded) : return decoded.to_rgba()
                 }
             }
@@ -749,12 +797,13 @@ class SdlPlatform is Platform {
         next_clipboard_payload_id++
         clipboard_payloads.set(id, ClipboardPayload{ png: png, bmp: bmp })
         let mimes = [?cstring x 2]{ null, null }
-        @unsafe
-        mimes[0] = "image/png".data_cstring
-        @unsafe
-        mimes[1] = "image/bmp".data_cstring
-        @unsafe
-        let ok = SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 2)
+        let ok = {
+            @unsafe {
+                mimes[0] = "image/png".data_cstring
+                mimes[1] = "image/bmp".data_cstring
+                <- SDL_SetClipboardData(sdl_clipboard_data_cb, sdl_clipboard_cleanup_cb, id.@cast(?ptr), (&mimes).@cast(*[?cstring]), 2)
+            }
+        }
         if !ok : clipboard_payloads.remove(id)
         return ok
     }
@@ -783,7 +832,7 @@ class SdlPlatform is Platform {
             this.images.clear()
             this.image_bytes_total = 0
         } else {
-            let entry = this.images.get(path) !? null
+            let entry = this.images.get(path) ! null
             if isset(entry) {
                 if this.image_bytes_total >= entry.bytes : this.image_bytes_total -= entry.bytes
                 else : this.image_bytes_total = 0
@@ -796,7 +845,7 @@ class SdlPlatform is Platform {
         if path.length == 0 : return null
         this.use_tick++
         let cached = this.images.get(path) ! {
-            let decoded = image.read(path) !? null
+            let decoded = image.read(path) ! null
             let rgba: ?image.Image = isset(decoded) ? decoded.to_rgba() : null
             let sz: uint = isset(rgba) ? rgba.pixels.length : 0
             if sz <= this.max_image_bytes {
@@ -815,7 +864,7 @@ class SdlPlatform is Platform {
         this.use_tick++
         let key = "bytes:%{bytes.hash()}:%{bytes.length}"
         let cached = this.images.get(key) ! {
-            let decoded = image.decode(bytes) !? null
+            let decoded = image.decode(bytes) ! null
             let rgba: ?image.Image = isset(decoded) ? decoded.to_rgba() : null
             let sz: uint = isset(rgba) ? rgba.pixels.length : 0
             if sz <= this.max_image_bytes {
@@ -847,7 +896,7 @@ class SdlInput {
         if cursor == this.cursor : return
         this.cursor = cursor
         let id = cursor.to(int)
-        let cached = this.cursors.get(id) !? null
+        let cached = this.cursors.get(id) ! null
         if isset(cached) {
             cached.apply()
             return
@@ -881,14 +930,15 @@ class SdlInput {
 
 fn ptr_to_string(data: ptr, size: uint) String {
     let buf = ByteBuffer.new(size)
-    @unsafe
-    let bytes = data.@cast(*[u8])
-    let i: uint = 0
-    while i < size {
-        buf.write_byte(bytes[i])
-        i++
+    @unsafe {
+        let bytes = data.@cast(*[u8])
+        let i: uint = 0
+        while i < size {
+            buf.write_byte(bytes[i])
+            i++
+        }
     }
-    return buf.to_string()
+    return buf.into_string()
 }
 
 fn sdl_modifiers(mod: u16) Modifiers {
@@ -911,9 +961,9 @@ fn sdl_mouse_button(b: u8) ?MouseButton {
 
 fn sdl_key_from_code(code: u32) Key {
     let items = Key.items()
-    if code >= sdl.SDLK_A && code <= sdl.SDLK_Z : return items.get((code - sdl.SDLK_A + 1).to(uint)) !? .unknown
-    if code >= sdl.SDLK_0 && code <= sdl.SDLK_9 : return items.get((code - sdl.SDLK_0 + 27).to(uint)) !? .unknown
-    if code >= sdl.SDLK_F1 && code <= sdl.SDLK_F12 : return items.get((code - sdl.SDLK_F1).to(uint) + Key.f1.to(uint)) !? .unknown
+    if code >= sdl.SDLK_A && code <= sdl.SDLK_Z : return items.get((code - sdl.SDLK_A + 1).to(uint)) ! .unknown
+    if code >= sdl.SDLK_0 && code <= sdl.SDLK_9 : return items.get((code - sdl.SDLK_0 + 27).to(uint)) ! .unknown
+    if code >= sdl.SDLK_F1 && code <= sdl.SDLK_F12 : return items.get((code - sdl.SDLK_F1).to(uint) + Key.f1.to(uint)) ! .unknown
     return match code : Key {
         sdl.SDLK_SPACE => .space
         sdl.SDLK_ESCAPE => .escape

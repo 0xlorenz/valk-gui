@@ -36,7 +36,7 @@ extend Window {
 
     /// Returns a formatted multi-line layout & style summary for the element with `id`.
     + fn inspect(id: String) ?String {
-        let node = this.find(id) ?! return null
+        let node = this.find(id) ?? return null
         return this.inspect_node(node)
     }
 
@@ -88,7 +88,7 @@ extend Window {
         each paths as p : stamps.set(p, read_stamp(p))
         return this.every(interval.max(0.05), fn() {
             each paths as p {
-                let prev = stamps.get(p) !? FileStamp{}
+                let prev = stamps.get(p) ! FileStamp{}
                 let cur = read_stamp(p)
                 if stamp_changed(prev, cur) {
                     stamps.set(p, cur)
@@ -143,9 +143,17 @@ fn inspector_breadcrumb(n: Div) String {
     while isset(cur) && depth < 6 {
         let nm = cur.name
         let label = isset(nm) ? "#" + nm : cur.kind.name()
-        parts.prepend(label)
+        parts.append(label)
         cur = cur.parent
         depth++
     }
-    return parts.join(" > ")
+    if parts.length == 0 : return ""
+    let out = ByteBuffer.new(64)
+    let i = parts.length
+    while i > 0 {
+        i--
+        if i + 1 < parts.length : out.write(" > ")
+        out.write(parts.get(i) ! "")
+    }
+    return out.into_string()
 }

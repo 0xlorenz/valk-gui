@@ -1,0 +1,221 @@
+use gui
+
+test "Window hide/show, opacity, resizable, decorated, flash, and taskbar progress" {
+    let win = gui.headless(view(fn(win) { return gui.div().size_full() }), 400, 300)
+    assert(!win.hidden)
+    win.hide()
+    assert(win.hidden && !win.window_focused)
+    win.show()
+    assert(!win.hidden && !win.minimized && win.window_focused)
+
+    win.set_opacity(0.75)
+    assert(same(win.opacity, 0.75))
+    win.set_opacity(2.0)
+    assert(same(win.opacity, 1.0))
+    win.set_opacity(-0.5)
+    assert(same(win.opacity, 0.0))
+
+    win.set_resizable(false)
+    assert(!win.resizable)
+    win.set_resizable(true)
+    assert(win.resizable)
+
+    win.set_decorated(false)
+    win.set_decorated(true)
+
+    win.flash(.briefly)
+    win.flash(.until_focused)
+    win.flash(.cancel)
+
+    win.set_progress(0.45, .normal)
+    assert(win.progress_state == .normal && same(win.progress_value, 0.45))
+    win.set_progress(1.5, .paused)
+    assert(win.progress_state == .paused && same(win.progress_value, 1.0))
+    win.clear_progress()
+    assert(win.progress_state == .none && same(win.progress_value, 0.0))
+}
+
+test "Mouse up delivers to pressed node even when released outside bounds (without double-firing)" {
+    let ups = Array[String]{}
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(10)
+            .child(gui.div().id("box").w(80).h(40)
+                .on_mouse_down(fn(e) {})
+                .on_mouse_up(fn(e) { ups.append("box") }))
+    }), 300, 200)
+
+    let b = bounds(win, "box")
+    // Press inside, release inside -> fires once
+    win.mouse_down(b.center.x, b.center.y)
+    win.mouse_up(b.center.x, b.center.y)
+    assert(ups.length == 1)
+
+    // Press inside, release far outside -> still fires once on the pressed node
+    win.mouse_down(b.center.x, b.center.y)
+    win.mouse_up(250, 150)
+    assert(ups.length == 2)
+}
+
+test "TrayIcon polling and notify guard work safely in headless environment" {
+    gui.poll_trays()
+    // Empty title and body is always a safe no-op returning false
+    assert(!gui.notify("", ""))
+    assert(!gui.notify("", "", "", fn() {}, "valk-gui-test"))
+}
+
+test "Easing curves, transition_color, and spring physics" {
+    let target_x = Array[f32]{ 0 }
+    let target_c = Array[gui.Color]{ gui.rgb(0x000000) }
+    let lin_vals = Array[f32]{}
+    let ease_vals = Array[f32]{}
+    let spring_vals = Array[f32]{}
+    let col_vals = Array[gui.Color]{}
+    let win = gui.headless(view(fn(win) {
+        lin_vals.append(win.transition("lin", target_x[0], 1.0, .linear))
+        ease_vals.append(win.transition("in", target_x[0], 1.0, .ease_in))
+        spring_vals.append(win.spring("sp", target_x[0], 240, 28))
+        col_vals.append(win.transition_color("col", target_c[0], 1.0, .linear))
+        return gui.div()
+    }), 100, 100)
+
+    target_x[0] = 100
+    target_c[0] = gui.rgb(0xffffff)
+    win.draw()
+    win.advance(0.5)
+    let lin_mid = lin_vals.last() ! 0
+    let in_mid = ease_vals.last() ! 0
+    let col_mid = col_vals.last() ! gui.black()
+    assert((lin_mid - 50).abs() < 1.5)
+    // ease_in (t^3) at t=0.5 is 0.125 -> 12.5
+    assert((in_mid - 12.5).abs() < 1.5)
+    assert(col_mid.r > 110 && col_mid.r < 145)
+
+    // Advance in small steps so spring converges smoothly to 100
+    each 0 .. 40 : win.advance(0.05)
+    assert(same(lin_vals.last() ! 0, 100))
+    assert(same(ease_vals.last() ! 0, 100))
+    assert(((spring_vals.last() ! 0) - 100).abs() < 0.2)
+    let col_end = col_vals.last() ! gui.black()
+    assert(col_end.r == 255 && col_end.g == 255 && col_end.b == 255)
+}
+
+test "Accordion single-open and multi-open modes" {
+    let acc = gui.Accordion.new(0, false)
+    let win = gui.headless(view(fn(win) {
+        return gui.div().p(10).child(acc.render(win, .{
+            gui.AccordionItem.new("First", fn() gui.Div { return gui.div().child("Body 1") }),
+            gui.AccordionItem.new("Second", fn() gui.Div { return gui.div().child("Body 2") }),
+            gui.AccordionItem.new("Third", fn() gui.Div { return gui.div().child("Body 3") })
+        }))
+    }), 400, 300)
+
+    assert(acc.is_open(0) && !acc.is_open(1))
+    assert(win.scene.has_text("Body 1") && !win.scene.has_text("Body 2"))
+
+    // Clicking second closes first in single-open mode
+    win.click_on(acc.id + "/1")
+    assert(!acc.is_open(0) && acc.is_open(1))
+    assert(!win.scene.has_text("Body 1") && win.scene.has_text("Body 2"))
+
+    // Enable multi-open mode: opening third keeps second open
+    acc.allow_multiple = true
+    win.click_on(acc.id + "/2")
+    assert(acc.is_open(1) && acc.is_open(2))
+    assert(win.scene.has_text("Body 2") && win.scene.has_text("Body 3"))
+
+    acc.close_section(1)
+    win.draw()
+    assert(!acc.is_open(1) && acc.is_open(2))
+}
+
+test "Components: button_danger, button_ghost, indeterminate checkbox, range_slider, progress_indeterminate, tag, checked MenuItem" {
+    let range = Array[f32]{ 0.2, 0.8 }
+    let removed = Array[int]{ 0 }
+    let menu_open = Array[bool]{ true }
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(10).gap(8)
+            .child(gui.button_danger(win, "Delete", .trash).id("del"))
+            .child(gui.button_ghost(win, "Cancel").id("ghost"))
+            .child(gui.checkbox(win, false, "Select all", true).id("indet"))
+            .child(gui.range_slider(win, range[0], range[1], fn(lo, hi) {
+                range[0] = lo
+                range[1] = hi
+            }).id("rslider").w(216))
+            .child(gui.progress_indeterminate(win).id("pind").w(160))
+            .child(gui.tag(win, "v0.5", fn() { removed[0] += 1 }).id("mytag"))
+            .when(menu_open[0], fn(d) {
+                d.child(gui.menu(win, .{
+                    gui.MenuItem.new("Word Wrap", fn() {}).with_checked(true),
+                    gui.MenuItem.new("Minimap", fn() {}).with_checked(false),
+                    gui.MenuItem.new("Locked", fn() {}).with_disabled(true)
+                }, fn() { menu_open[0] = false }))
+            })
+    }), 400, 400)
+
+    assert(win.scene.has_text("Delete") && win.scene.has_text("Cancel"))
+    assert(win.scene.has_text("Select all") && win.scene.has_text("v0.5"))
+    assert(win.scene.has_text("Word Wrap") && win.scene.has_text("Minimap"))
+    // Indeterminate progress requests another frame for animation
+    assert(win.frame_requested)
+
+    // Drag low thumb of range_slider from 0.2 toward 0.35 (track spans x+8 .. x+208 = 200px)
+    let rb = bounds(win, "rslider")
+    win.mouse_down(rb.x + 8 + 40, rb.center.y)
+    win.mouse_move(rb.x + 8 + 70, rb.center.y)
+    win.mouse_up(rb.x + 8 + 70, rb.center.y)
+    assert((range[0] - 0.35).abs() < 0.03 && (range[1] - 0.8).abs() < 0.01)
+
+    // Drag high thumb toward 0.6
+    win.mouse_down(rb.x + 8 + 160, rb.center.y)
+    win.mouse_move(rb.x + 8 + 120, rb.center.y)
+    win.mouse_up(rb.x + 8 + 120, rb.center.y)
+    assert((range[1] - 0.6).abs() < 0.03)
+}
+
+test "ColorPicker hex parsing/formatting, DatePicker year navigation, ToastStack max_visible & position, TextInput leading_icon & clearable" {
+    let cp = gui.ColorPicker{}
+    assert(cp.set_hex("#3b82f6"))
+    assert(cp.to_hex() == "#3b82f6")
+    assert(cp.set_hex("0f8"))
+    assert(cp.color.r == 0 && cp.color.g == 255 && cp.color.b == 136)
+    assert(cp.set_hex("#ff000080"))
+    assert(cp.color.a == 128 && cp.to_hex().length == 9)
+    assert(!cp.set_hex("not-hex"))
+
+    let dp = gui.DatePicker.new(2024, 2, 29)
+    assert(dp.formatted() == "2024-02-29")
+    dp.next_year()
+    assert(dp.formatted() == "2025-02-28")
+    dp.prev_year()
+    assert(dp.formatted() == "2024-02-28")
+    dp.set_date(2026, 12, 31)
+    assert(dp.formatted() == "2026-12-31")
+
+    let toasts = gui.ToastStack{ position: .top_right, max_visible: 2 }
+    let search = gui.TextInput.new("Find…")
+    search.leading_icon = .search
+    search.clearable = true
+    search.set_text("hello")
+    let win = gui.headless(view(fn(win) {
+        return gui.div().size_full().p(10).gap(8)
+            .child(search.render(win).id("search").w(220))
+            .child(dp.render(win))
+            .child(cp.render(win))
+            .child(toasts.render(win))
+    }), 800, 600)
+
+    toasts.push(win, "One", .info, 0)
+    toasts.push(win, "Two", .success, 0)
+    toasts.push(win, "Three", .warning, 0)
+    win.draw()
+    assert(toasts.items.length == 2)
+    assert(!win.scene.has_text("One") && win.scene.has_text("Two") && win.scene.has_text("Three"))
+    let t_two = win.scene.find_text("Two") ?? { assert(false); return }
+    assert(t_two.bounds.x > 400 && t_two.bounds.y < 150)
+    assert(win.scene.has_text("hello"))
+
+    // Click the clear button on the right side of the clearable TextInput
+    let sb = bounds(win, "search")
+    win.click(sb.right - 19, sb.center.y)
+    assert(search.text == "")
+}

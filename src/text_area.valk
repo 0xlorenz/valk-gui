@@ -143,9 +143,9 @@ struct TextMatch {
             this.lines.set(this.row, before + clean + after) _
             this.col += clean.length
         } else {
-            this.lines.set(this.row, before + (parts.get(0) !? "")) _
-            let last = parts.get(parts.length - 1) !? ""
-            each 1 .. parts.length - 2 as i : this.lines.insert(this.row + i, parts.get(i) !? "") _
+            this.lines.set(this.row, before + (parts.get(0) ! "")) _
+            let last = parts.get(parts.length - 1) ! ""
+            each 1 .. parts.length - 2 as i : this.lines.insert(this.row + i, parts.get(i) ! "") _
             this.lines.insert(this.row + parts.length - 1, last + after) _
             this.row += parts.length - 1
             this.col = last.length
@@ -290,9 +290,9 @@ struct TextMatch {
             let updated = line.range(0, h.col) + rep + line.range(h.col + h.len, line.length - h.col - h.len)
             if has_nl {
                 let parts = updated.split("\n")
-                this.lines.set(h.row, parts.get(0) !? "") _
+                this.lines.set(h.row, parts.get(0) ! "") _
                 each 1 .. parts.length - 1 as k {
-                    this.lines.insert(h.row + k, parts.get(k) !? "") _
+                    this.lines.insert(h.row + k, parts.get(k) ! "") _
                 }
             } else {
                 this.lines.set(h.row, updated) _
@@ -465,7 +465,7 @@ struct TextMatch {
 
     - fn visual_row(win: Window, index: uint) VisualRow {
         let rows = this.rows(win)
-        return rows.get(index.min(rows.length - 1)) !? VisualRow{ line: 0, start: 0, len: 0 }
+        return rows.get(index.min(rows.length - 1)) ! VisualRow{ line: 0, start: 0, len: 0 }
     }
 
     // The screen row that shows the caret position `r`, `c`
@@ -489,7 +489,7 @@ struct TextMatch {
         let text = this.line(vr.line)
         let end = vr.start + vr.len
         // A wrapped row ends before the next row's first character
-        let last_row = vi + 1 >= rows.length || (rows.get(vi + 1) !? vr).line != vr.line
+        let last_row = vi + 1 >= rows.length || (rows.get(vi + 1) ! vr).line != vr.line
         let limit = last_row ? end : prev_boundary(text, end).max(vr.start)
         let best = find_boundary_at_x(text, vr.start, limit, local, fn(i: uint) f32 {
             return this.width_of(win, vr.line, vr.start, i)
@@ -547,7 +547,7 @@ struct TextMatch {
         // Binary search the first match at or after the first visible line
         let match_cursor: uint = 0
         if find_hits.length > 0 && first < last {
-            let first_line = (rows.get(first) !? VisualRow{ line: 0, start: 0, len: 0 }).line
+            let first_line = (rows.get(first) ! VisualRow{ line: 0, start: 0, len: 0 }).line
             let lo: uint = 0
             let hi = find_hits.length
             while lo < hi {
@@ -674,7 +674,7 @@ struct TextMatch {
 
     // ---- Editing ----
 
-    - fn line(r: uint) String { return this.lines.get(r) !? "" }
+    - fn line(r: uint) String { return this.lines.get(r) ! "" }
 
     // The selection, from its start to its end
     - fn selection() (uint, uint, uint, uint) {

@@ -10,6 +10,8 @@ Namespaces: [main](#main)
 ## Enums for 'main'
 
 ```js
+// Severity icon shown by `alert`.
++ enum AlertKind { info, warning, error }
 // How children are placed on the cross axis (`items_*`, `self_*`).
 + enum Align { start, center, end, stretch }
 + enum BorderStyle { solid, dashed, dotted }
@@ -18,7 +20,11 @@ Namespaces: [main](#main)
 + enum Cursor { default, pointer, text, crosshair, not_allowed, resize_ew, resize_ns, resize_nesw, resize_nwse, move, grab, grabbing, wait, progress, help, zoom_in, zoom_out }
 // The axis children are placed along.
 + enum Direction { row, column }
+// Easing curve for `Window.transition` and `Window.transition_color`.
++ enum Easing { linear, ease_in, ease_out, ease_in_out, bounce_out }
 + enum FileDialog { open, save, folder }
+// Attention-request flash mode for `Window.flash`.
++ enum FlashKind { cancel, briefly, until_focused }
 + enum FontWeight { normal, medium, semibold, bold }
 + enum GradientKind { linear, radial, conic }
 // Hit-test result for custom frameless windows.
@@ -44,9 +50,17 @@ Namespaces: [main](#main)
 + enum ScrollbarMode { overlay, always, hidden, gutter }
 // The OS color scheme preference.
 + enum SystemTheme { unknown, light, dark }
+// Taskbar / dock progress indicator state for `Window.set_progress`.
++ enum TaskbarProgress { none, indeterminate, normal, paused, error }
 + enum TextAlign { left, center, right }
 + enum ToastKind { info, success, warning, error }
+// Corner placement for `ToastStack`.
++ enum ToastPosition { bottom_right, bottom_left, top_right, top_left }
 ```
+
+### AlertKind
+
+Severity icon shown by `alert`.
 
 ### Align
 
@@ -59,6 +73,14 @@ The mouse cursor shown over an element.
 ### Direction
 
 The axis children are placed along.
+
+### Easing
+
+Easing curve for `Window.transition` and `Window.transition_color`.
+
+### FlashKind
+
+Attention-request flash mode for `Window.flash`.
 
 ### HitTestRegion
 
@@ -93,6 +115,14 @@ Semantic accessibility role for screen readers and testing.
 
 The OS color scheme preference.
 
+### TaskbarProgress
+
+Taskbar / dock progress indicator state for `Window.set_progress`.
+
+### ToastPosition
+
+Corner placement for `ToastStack`.
+
 ## Functions for 'main'
 
 ```js
@@ -100,6 +130,8 @@ The OS color scheme preference.
 + fn accessibility_nodes_to_json(nodes: Array[AccessibleNode]) String
 // Appends `nodes` serialized as JSON into caller-provided `out`, avoiding intermediate allocations.
 + fn accessibility_nodes_to_json_into(nodes: Array[AccessibleNode], out: ByteBuffer) void
+// Shows a native modal OS alert message box (blocking). Returns `true` on success.
++ fn alert(title: String, message: String, kind: AlertKind (.info)) bool
 // An element placed at a point of the window, painted above everything else. It moves to stay inside the window, opening upwards or leftwards when there is no room below or to the right; upwards it ends at `above` when given, such as the top of the button that opened it. For menus and popovers.
 + fn anchored(x: f32, y: f32, above: f32 (-1)) Div
 // A circle with initials, for a person.
@@ -113,18 +145,24 @@ The OS color scheme preference.
 + fn breadcrumbs(win: Window, items: Array[String], on_select: fn(uint)()) Div
 // A button with a label and an optional icon before it. Add `on_click`.
 + fn button(win: Window, label: String, icon: ?Icon (null)) Div
+// A button in the danger color, for destructive actions.
++ fn button_danger(win: Window, label: String, icon: ?Icon (null)) Div
+// A subtle borderless button for toolbars and secondary actions.
++ fn button_ghost(win: Window, label: String, icon: ?Icon (null)) Div
 // A button in the accent color, for the main action.
 + fn button_primary(win: Window, label: String, icon: ?Icon (null)) Div
 // An element that paints itself with `paint`, which gets the element's bounds. Give it a size.
 + fn canvas(paint: fn(Painter, Bounds)()) Div
 // A panel on the background: surface color, border, rounded corners and padding.
 + fn card(win: Window) Div
-// A checkbox with a label. Toggle your state in `on_click`.
-+ fn checkbox(win: Window, checked: bool, label: String) Div
+// A checkbox with a label and optional `indeterminate` (mixed) state. Toggle your state in `on_click`.
++ fn checkbox(win: Window, checked: bool, label: String, indeterminate: bool (false)) Div
 // Shows the system's file dialog and calls `done` with the chosen path, or with "" when it was cancelled or the system has no dialog program.
 + fn choose_file(win: Window, done: fn(String)(), kind: FileDialog (.open), title: String ("")) void
 // Shows the native file/folder dialog (using SDL3's native dialog API when an OS window is active, or OS fallback otherwise) and calls `done` with all selected paths (empty when cancelled).
 + fn choose_files(win: Window, done: fn(Array[String])(), kind: FileDialog (.open), options: FileDialogOptions (FileDialogOptions{})) void
+// Shows a native modal OS confirmation dialog with OK/Cancel buttons (blocking). Returns `true` if the user chose the confirm button.
++ fn confirm(title: String, message: String, ok_label: String ("OK"), cancel_label: String ("Cancel")) bool
 // A dialog panel with a title, a body and buttons at the bottom right, for use in `modal`.
 + fn dialog(win: Window, title: String, body: Div, buttons: Array[Div]) Div
 // Visual regression snapshot diff: returns the fraction of differing pixels (0.0 = identical, 1.0 = all different).
@@ -167,16 +205,22 @@ The OS color scheme preference.
 + fn menu(win: Window, items: Array[MenuItem], close: fn()()) Div
 // A dialog in the middle of the window over a dimmed backdrop. Clicking the backdrop or pressing Escape calls `on_close`.
 + fn modal(win: Window, content: Div, on_close: fn()()) Div
-// Sends a native desktop notification.
-+ fn notify(title: String, body: String, icon: String ("")) bool
+// Sends a native desktop notification, optionally invoking `on_click` when the user clicks it (supported on Linux via `org.freedesktop.Notifications` D-Bus `ActionInvoked`).
++ fn notify(title: String, body: String, icon: String (""), on_click: ?fn()() (null), app_name: String ("")) bool
 // Opens `url` in the system's default browser or handler. Uses SDL3's `SDL_OpenURL` first so the OS receives a focus-activation token (such as Wayland `xdg_activation_v1` via `org.freedesktop.portal.OpenURI`) and raises the browser window, with an OS fallback.
 + fn open_url(url: String) bool
 // Page navigation controls (prev, page numbers, next). `page` is 1-based.
 + fn pagination(win: Window, page: uint, total_pages: uint, on_change: fn(uint)()) Div
+// Pumps any pending native system tray & desktop notification D-Bus callbacks on the main thread (non-blocking).
++ fn poll_trays() void
 // A bar filled to `value` (0 to 1).
 + fn progress(win: Window, value: f32) Div
+// An animated indeterminate progress bar for tasks with unknown duration.
++ fn progress_indeterminate(win: Window) Div
 // A round option button with a label. Choose it in `on_click`.
 + fn radio(win: Window, checked: bool, label: String) Div
+// A dual-thumb horizontal range slider for `(low, high)` in `0..=1`. `on_change` receives the updated `(low, high)` pair as either handle is clicked or dragged.
++ fn range_slider(win: Window, low: f32, high: f32, on_change: fn(f32, f32)()) Div
 // Renders a headless (or live) window's scene into an RGBA `image.Image` for snapshot testing.
 + fn render_scene_image(win: Window, scale: f32 (1.0)) ?Image
 // Renders a headless (or live) window's scene into caller-provided RGBA32 buffer `out_rgba` (`w * h * 4` bytes), reusing internal scratch storage for zero-allocation repeated snapshots.
@@ -215,15 +259,17 @@ The OS color scheme preference.
 + fn system_theme() SystemTheme
 // A row of tabs with a line under the selected one that slides to the new tab. `id` names the row, unique in the window. Supports Left/Right arrow navigation when focused.
 + fn tabs(win: Window, id: String, labels: Array[String], selected: uint, on_select: fn(uint)()) Div
+// A removable pill tag / chip with an optional close button and accent color.
++ fn tag(win: Window, label: String, on_remove: ?fn()() (null), color: ?Color (null)) Div
 // A text element. It takes its color, size and weight from its parents unless set on it.
 + fn text(content: String) Div
 + fn transparent() Color
 // A virtualized scrolling grid of `count` cells in `cols` equal columns with fixed `row_height`, building only the rows currently in view.
-+ fn uniform_grid(win: Window, id: String, count: uint, cols: uint, row_height: f32, cell: fn(uint)(Div), gap: f32 (8)) Div
++ fn uniform_grid(win: Window, id: String, count: uint, cols: uint, row_height: f32, cell: local fn(uint)(Div), gap: f32 (8)) Div
 // A scrolling list of `count` rows of equal height that only builds the rows in view, so it stays fast with any number of rows. `row` builds the row at an index. `id` names the list; it must be unique in the window.
-+ fn uniform_list(win: Window, id: String, count: uint, row_height: f32, row: fn(uint)(Div)) Div
++ fn uniform_list(win: Window, id: String, count: uint, row_height: f32, row: local fn(uint)(Div)) Div
 // A variable-height virtualized scrolling list. Measures rendered rows each frame and caches their heights per window with O(1) total-height delta tracking, falling back to `estimated_height` for unmeasured rows.
-+ fn virtual_list(win: Window, id: String, count: uint, estimated_height: f32, row: fn(uint)(Div)) Div
++ fn virtual_list(win: Window, id: String, count: uint, estimated_height: f32, row: local fn(uint)(Div)) Div
 // `text` in the order it is drawn, left to right, with Arabic letters in their joined forms. Text elements and `Painter.text` do this already; it is for measuring or drawing by hand.
 + fn visual_text(text: String) String
 + fn white() Color
@@ -237,6 +283,10 @@ AT-SPI bridges, or snapshot testing).
 ### accessibility_nodes_to_json_into
 
 Appends `nodes` serialized as JSON into caller-provided `out`, avoiding intermediate allocations.
+
+### alert
+
+Shows a native modal OS alert message box (blocking). Returns `true` on success.
 
 ### anchored
 
@@ -266,6 +316,14 @@ A breadcrumb trail of clickable path segments.
 
 A button with a label and an optional icon before it. Add `on_click`.
 
+### button_danger
+
+A button in the danger color, for destructive actions.
+
+### button_ghost
+
+A subtle borderless button for toolbars and secondary actions.
+
 ### button_primary
 
 A button in the accent color, for the main action.
@@ -280,7 +338,7 @@ A panel on the background: surface color, border, rounded corners and padding.
 
 ### checkbox
 
-A checkbox with a label. Toggle your state in `on_click`.
+A checkbox with a label and optional `indeterminate` (mixed) state. Toggle your state in `on_click`.
 
 ### choose_file
 
@@ -291,6 +349,11 @@ cancelled or the system has no dialog program.
 
 Shows the native file/folder dialog (using SDL3's native dialog API when an OS window is active,
 or OS fallback otherwise) and calls `done` with all selected paths (empty when cancelled).
+
+### confirm
+
+Shows a native modal OS confirmation dialog with OK/Cancel buttons (blocking).
+Returns `true` if the user chose the confirm button.
 
 ### dialog
 
@@ -386,7 +449,8 @@ pressing Escape calls `on_close`.
 
 ### notify
 
-Sends a native desktop notification.
+Sends a native desktop notification, optionally invoking `on_click` when the user clicks it
+(supported on Linux via `org.freedesktop.Notifications` D-Bus `ActionInvoked`).
 
 ### open_url
 
@@ -398,13 +462,26 @@ the OS receives a focus-activation token (such as Wayland `xdg_activation_v1` vi
 
 Page navigation controls (prev, page numbers, next). `page` is 1-based.
 
+### poll_trays
+
+Pumps any pending native system tray & desktop notification D-Bus callbacks on the main thread (non-blocking).
+
 ### progress
 
 A bar filled to `value` (0 to 1).
 
+### progress_indeterminate
+
+An animated indeterminate progress bar for tasks with unknown duration.
+
 ### radio
 
 A round option button with a label. Choose it in `on_click`.
+
+### range_slider
+
+A dual-thumb horizontal range slider for `(low, high)` in `0..=1`. `on_change` receives
+the updated `(low, high)` pair as either handle is clicked or dragged.
 
 ### render_scene_image
 
@@ -491,6 +568,10 @@ Returns the OS color scheme preference (light, dark, or unknown).
 A row of tabs with a line under the selected one that slides to the new tab. `id` names the
 row, unique in the window. Supports Left/Right arrow navigation when focused.
 
+### tag
+
+A removable pill tag / chip with an optional close button and accent color.
+
 ### text
 
 A text element. It takes its color, size and weight from its parents unless set on it.
@@ -538,6 +619,42 @@ Text elements and `Painter.text` do this already; it is for measuring or drawing
 ### AccessibleNode
 
 A node in the window's accessibility tree.
+
+```js
+// A multi-section collapsible accordion group (single-open exclusive by default, or multi-open when `allow_multiple` is true).
++ class Accordion {
+    + allow_multiple: bool
+    ~+ id: String
+    ~+ open_indices: HashSet[uint]
+
+    + fn close_section(index: uint) void
+    + fn is_open(index: uint) bool
+    + static fn new(initial_open: ?uint (null), allow_multiple: bool (false)) Accordion
+    + fn open_section(index: uint) void
+    + fn render(win: Window, items: Array[AccordionItem]) Div
+    + fn toggle(index: uint) void
+}
+```
+
+### Accordion
+
+A multi-section collapsible accordion group (single-open exclusive by default, or multi-open
+when `allow_multiple` is true).
+
+```js
+// A section entry inside an `Accordion`.
++ class AccordionItem {
+    + body: fn()(Div)
+    + disabled: bool
+    + title: String
+
+    + static fn new(title: String, body: fn()(Div), disabled: bool (false)) AccordionItem
+}
+```
+
+### AccordionItem
+
+A section entry inside an `Accordion`.
 
 ```js
 // Manages one or more independent OS windows in a single application event loop. Call `app.open(root, options)` before or during `app.run()`.
@@ -691,7 +808,7 @@ The overlap of two rectangles; zero-sized when they do not overlap.
     + title: String
 
     + static fn new(title: String, open: bool (false)) Collapsible
-    + fn render(win: Window, body: fn()(Div)) Div
+    + fn render(win: Window, body: local fn()(Div)) Div
     + fn toggle() void
 }
 ```
@@ -759,13 +876,25 @@ The same color with its alpha set to `alpha` (0 to 1).
     + get color: Color
     + fn render(win: Window) Div
     + fn set_color(c: Color) void
+    // Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` (leading `#` optional) and updates the color.
+    + fn set_hex(hex: String) bool
     + fn set_hsl(h: f32, s: f32, l: f32, a: f32 (1.0)) void
+    // Returns the current color formatted as `#rrggbb` (or `#rrggbbaa` when alpha < 255).
+    + fn to_hex() String
 }
 ```
 
 ### ColorPicker
 
 An interactive HSL/alpha color picker with preset swatches and live preview.
+
+#### set_hex
+
+Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` (leading `#` optional) and updates the color.
+
+#### to_hex
+
+Returns the current color formatted as `#rrggbb` (or `#rrggbbaa` when alpha < 255).
 
 ```js
 // A searchable select dropdown with live filtering and keyboard selection.
@@ -863,9 +992,12 @@ The radii, each no larger than half of the box.
     + fn formatted() String
     + static fn new(year: int, month: int, day: int) DatePicker
     + fn next_month() void
+    + fn next_year() void
     + fn prev_month() void
+    + fn prev_year() void
     + fn render(win: Window) Div
     + fn select_day(d: int) void
+    + fn set_date(year: int, month: int, day: int) void
 }
 ```
 
@@ -1178,7 +1310,7 @@ Information about a connected monitor / display.
     + fn w_frac(value: f32) Div
     + fn w_full() Div
     // Calls `build` with the element when `condition` holds, for styles that depend on state.
-    + fn when(condition: bool, build: fn(Div)()) Div
+    + fn when(condition: bool, build: local fn(Div)()) Div
     // Keeps text on one line.
     + fn whitespace_nowrap() Div
     // Marks this element as a draggable window titlebar region for frameless windows.
@@ -1721,6 +1853,8 @@ Forces a refresh of the native OS menu bar (if active) on the next render.
 // An entry of `menu`.
 + class MenuItem {
     + action: ?fn()()
+    // Optional checkbox state (`true` draws a checkmark, `false` reserves checkmark space).
+    + checked: ?bool
     // Shown in the danger color, for destructive actions.
     + danger: bool
     + disabled: bool
@@ -1734,6 +1868,8 @@ Forces a refresh of the native OS menu bar (if active) on the next render.
     + fn as_danger() MenuItem
     + static fn line() MenuItem
     + static fn new(label: String, action: fn()()) MenuItem
+    + fn with_checked(checked: bool (true)) MenuItem
+    + fn with_disabled(disabled: bool (true)) MenuItem
     + fn with_icon(icon: Icon) MenuItem
     + fn with_shortcut(text: String) MenuItem
 }
@@ -1742,6 +1878,10 @@ Forces a refresh of the native OS menu bar (if active) on the next render.
 ### MenuItem
 
 An entry of `menu`.
+
+#### checked
+
+Optional checkbox state (`true` draws a checkmark, `false` reserves checkmark space).
 
 #### danger
 
@@ -3070,12 +3210,16 @@ Replaces the text and puts the caret at the start. Clears the undo history.
 + class TextInput is Render {
     // The other end of the selection; equal to `cursor` when nothing is selected.
     ~+ anchor: uint
+    // Shows a clear button when non-empty (and editable).
+    + clearable: bool
     // The caret position as a byte offset.
     ~+ cursor: uint
     // Disables editing and interaction.
     + disabled: bool
     // The text size; the theme's when unset.
     + font_size: ?f32
+    // Optional leading icon inside the input box (e.g. `.search`).
+    + leading_icon: ?Icon
     // Maximum length in Unicode characters (0 means unlimited).
     + max_length: uint
     // Called after every edit with the new text.
@@ -3114,6 +3258,10 @@ It supports selection with the mouse and Shift, word jumps, and copy, cut and pa
 
 The other end of the selection; equal to `cursor` when nothing is selected.
 
+#### clearable
+
+Shows a clear button when non-empty (and editable).
+
 #### cursor
 
 The caret position as a byte offset.
@@ -3125,6 +3273,10 @@ Disables editing and interaction.
 #### font_size
 
 The text size; the theme's when unset.
+
+#### leading_icon
+
+Optional leading icon inside the input box (e.g. `.search`).
 
 #### max_length
 
@@ -3312,6 +3464,9 @@ When it runs next, in `Window.time` seconds.
 // Manages a corner stack of auto-dismissing toast notifications.
 + class ToastStack {
     ~+ items: Array[Toast]
+    // Maximum number of toasts kept visible at once (0 = unlimited).
+    + max_visible: uint
+    + position: ToastPosition
 
     + fn clear() void
     + fn dismiss(id: uint) void
@@ -3324,8 +3479,12 @@ When it runs next, in `Window.time` seconds.
 
 Manages a corner stack of auto-dismissing toast notifications.
 
+#### max_visible
+
+Maximum number of toasts kept visible at once (0 = unlimited).
+
 ```js
-// A native OS system tray / status bar icon with a popup menu.
+// A native OS system tray / status bar icon with optional left-click handler and right-click popup menu.
 + class TrayIcon {
     ~+ tooltip: String
 
@@ -3335,18 +3494,26 @@ Manages a corner stack of auto-dismissing toast notifications.
     + fn add_item(label: String, on_click: fn()(), disabled: bool (false)) void
     // Adds a visual separator line to the tray popup menu.
     + fn add_separator() void
-    // Creates a system tray icon with optional `tooltip` and optional icon file path or PNG bytes.
-    + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String ("")) ?TrayIcon
+    // Creates a system tray icon with optional `tooltip`, icon file path or PNG bytes, and optional left-click handler.
+    + static fn create(tooltip: String (""), icon_path: String (""), icon_png: String (""), on_click: ?fn()() (null)) ?TrayIcon
     // Removes the tray icon from the system tray and frees its resources.
     + fn destroy() void
     // Returns whether the checkbox menu entry at `index` is currently checked.
     + fn is_checked(index: uint) bool
+    // Returns the number of entries currently in the tray popup menu.
+    + fn item_count() uint
+    // Removes the menu entry at `index`.
+    + fn remove_item(index: uint) void
     // Sets the checked state of the menu entry at `index` (0-based across items, checkboxes, and separators).
     + fn set_checked(index: uint, checked: bool) void
     // Enables or disables the menu entry at `index`.
     + fn set_enabled(index: uint, enabled: bool) void
     // Updates the tray icon image from a file path or raw PNG bytes.
     + fn set_icon(icon_path: String (""), icon_png: String ("")) bool
+    // Updates the display text of the menu entry at `index`.
+    + fn set_label(index: uint, label: String) void
+    // Sets the callback invoked when the tray icon is left-clicked (where supported by the desktop).
+    + fn set_on_click(cb: ?fn()()) void
     // Updates the tray icon's hover tooltip.
     + fn set_tooltip(text: String) void
 }
@@ -3354,7 +3521,7 @@ Manages a corner stack of auto-dismissing toast notifications.
 
 ### TrayIcon
 
-A native OS system tray / status bar icon with a popup menu.
+A native OS system tray / status bar icon with optional left-click handler and right-click popup menu.
 
 #### add_checkbox
 
@@ -3370,7 +3537,7 @@ Adds a visual separator line to the tray popup menu.
 
 #### create
 
-Creates a system tray icon with optional `tooltip` and optional icon file path or PNG bytes.
+Creates a system tray icon with optional `tooltip`, icon file path or PNG bytes, and optional left-click handler.
 
 #### destroy
 
@@ -3379,6 +3546,14 @@ Removes the tray icon from the system tray and frees its resources.
 #### is_checked
 
 Returns whether the checkbox menu entry at `index` is currently checked.
+
+#### item_count
+
+Returns the number of entries currently in the tray popup menu.
+
+#### remove_item
+
+Removes the menu entry at `index`.
 
 #### set_checked
 
@@ -3391,6 +3566,14 @@ Enables or disables the menu entry at `index`.
 #### set_icon
 
 Updates the tray icon image from a file path or raw PNG bytes.
+
+#### set_label
+
+Updates the display text of the menu entry at `index`.
+
+#### set_on_click
+
+Sets the callback invoked when the tray icon is left-clicked (where supported by the desktop).
 
 #### set_tooltip
 
@@ -3449,6 +3632,8 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     // Whether the OS window is currently in fullscreen mode.
     ~+ fullscreen: bool
     + height: f32
+    // Whether the OS window is currently hidden (e.g. minimized to system tray).
+    ~+ hidden: bool
     ~+ ime_length: i32
     ~+ ime_start: i32
     // Active IME composition pre-edit text.
@@ -3470,10 +3655,18 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     + on_close_request: ?fn(Window)(bool)
     + on_system_theme_change: ?fn(SystemTheme)()
     + on_window_focus: ?fn(bool)()
+    // Current OS window opacity (`0.0..=1.0`).
+    ~+ opacity: f32
     + platform: Platform
+    // Current taskbar / dock progress state.
+    ~+ progress_state: TaskbarProgress
+    // Current taskbar / dock progress value (`0.0..=1.0`).
+    ~+ progress_value: f32
     ~+ quit_requested: bool
     // Active rendering backend name (e.g. `"gpu (vulkan)"`, `"gpu (metal)"`, `"software"`).
     ~+ renderer_name: String
+    // Whether the OS window is resizable.
+    ~+ resizable: bool
     // What the last frame drew.
     + scene: Scene
     // Enables smooth animated wheel scrolling.
@@ -3505,6 +3698,8 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     + fn bind(keys: String, action: String) void !SyntaxError
     // The bounds of the element with this `id` in the last frame.
     + fn bounds_of(id: String) ?Bounds
+    // Clears the OS taskbar/dock progress bar for this window.
+    + fn clear_progress() void
     // Clears any active static text selection.
     + fn clear_selection() void
     // Presses and releases the left button at a point, then draws a frame.
@@ -3544,6 +3739,8 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     + fn find_by_label(label: String) ?AccessibleNode
     // Finds accessibility nodes with the given `role`.
     + fn find_by_role(role: Role) Array[AccessibleNode]
+    // Requests user attention by flashing the taskbar/dock icon.
+    + fn flash(kind: FlashKind (.briefly)) void
     + fn focus() void
     // A new handle for an element that takes keyboard focus.
     + fn focus_handle() FocusHandle
@@ -3551,6 +3748,8 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     + fn focus_next(forward: bool (true)) void
     // Whether an image is currently available on the clipboard.
     + fn has_clipboard_image() bool
+    // Hides the OS window without exiting (e.g. when closing to a system tray icon).
+    + fn hide() void
     // The topmost element at a point in the last frame.
     + fn hit_test(x: f32, y: f32) ?Div
     // Hit-tests window chrome regions for frameless/custom-titlebar windows.
@@ -3620,27 +3819,41 @@ Hierarchical tree view with expand/collapse, indentation guides, selection, and 
     + fn set_clipboard_html(html: String, fallback_text: String ("")) void
     // Copies an `image.Image` to the system clipboard (as PNG & BMP).
     + fn set_clipboard_image(img: Image) bool
+    // Shows or hides standard OS titlebar/border chrome at runtime.
+    + fn set_decorated(on: bool) void
     + fn set_fullscreen(on: bool) void
     // Sets the IME candidate window area (usually the active text caret bounds).
     + fn set_ime_area(b: Bounds) void
     + fn set_max_size(w: i32, h: i32) void
     + fn set_min_size(w: i32, h: i32) void
+    // Sets window opacity in `0.0..=1.0` (1.0 is fully opaque).
+    + fn set_opacity(opacity: f32) void
     + fn set_position(x: i32, y: i32) void
     + fn set_primary_selection(text: String) void
+    // Updates the OS taskbar/dock progress bar for this window (`value` in `0.0..=1.0`).
+    + fn set_progress(value: f32, state: TaskbarProgress (.normal)) void
+    // Enables or disables user window resizing at runtime.
+    + fn set_resizable(on: bool) void
     + fn set_size(w: i32, h: i32) void
     + fn set_title(title: String) void
     // Updates window focus state and notifies `on_window_focus`.
     + fn set_window_focused(focused: bool) void
     // The key combination bound to `action`, as text such as "Ctrl+Shift+P", or "" when none is.
     + fn shortcut(action: String) String
+    // Shows and raises a previously hidden OS window.
+    + fn show() void
     // Runs `work` on a new thread and then `done` with its result on the window's thread, followed by a frame. The result travels between threads, so it is a number, a `String`, a `bool` or an `atomic` object; `work` may only capture such values too.
     + fn spawn[T](work: atomic fn()(T), done: fn(T)()) void !InitError
+    // A spring-animated value that moves naturally toward `target` using damped harmonic physics. Call every frame with the same `key`. The first call snaps directly to `target`.
+    + fn spring(key: String, target: f32, stiffness: f32 (240), damping: f32 (24)) f32
     // The width of `content` in the given font.
     + fn text_width(content: String, size: f32 (16), weight: FontWeight (.normal), font: String ("")) f32
     // Toggles the interactive layout inspector overlay (also bound to F12).
     + fn toggle_inspector() void
     // A value that moves smoothly to `target` over `seconds` whenever the target changes. Call it every frame with the same `key`; the window draws frames until the value arrives. The first call returns `target` right away.
-    + fn transition(key: String, target: f32, seconds: f64 (0.15)) f32
+    + fn transition(key: String, target: f32, seconds: f64 (0.15), easing: Easing (.ease_out)) f32
+    // A color that moves smoothly to `target` over `seconds` whenever the target changes.
+    + fn transition_color(key: String, target: Color, seconds: f64 (0.15), easing: Easing (.ease_out)) Color
     // Types text into the focused element, then draws a frame.
     + fn type_text(text: String) void
     // Removes any key binding matching `keys`, returning whether one was removed.
@@ -3690,6 +3903,10 @@ Whether the last frame changed hover state, so another frame should follow.
 
 Whether the OS window is currently in fullscreen mode.
 
+#### hidden
+
+Whether the OS window is currently hidden (e.g. minimized to system tray).
+
 #### ime_text
 
 Active IME composition pre-edit text.
@@ -3714,9 +3931,25 @@ The last non-maximized window size, useful for saving window state on close.
 
 Called whenever the accessibility tree changes.
 
+#### opacity
+
+Current OS window opacity (`0.0..=1.0`).
+
+#### progress_state
+
+Current taskbar / dock progress state.
+
+#### progress_value
+
+Current taskbar / dock progress value (`0.0..=1.0`).
+
 #### renderer_name
 
 Active rendering backend name (e.g. `"gpu (vulkan)"`, `"gpu (metal)"`, `"software"`).
+
+#### resizable
+
+Whether the OS window is resizable.
 
 #### scene
 
@@ -3772,6 +4005,10 @@ without Ctrl, Alt or Cmd are left to text fields while one has focus.
 #### bounds_of
 
 The bounds of the element with this `id` in the last frame.
+
+#### clear_progress
+
+Clears the OS taskbar/dock progress bar for this window.
 
 #### clear_selection
 
@@ -3851,6 +4088,10 @@ Finds the first accessibility node matching `label`.
 
 Finds accessibility nodes with the given `role`.
 
+#### flash
+
+Requests user attention by flashing the taskbar/dock icon.
+
 #### focus_handle
 
 A new handle for an element that takes keyboard focus.
@@ -3863,6 +4104,10 @@ any active `focus_trap` container (such as a modal dialog).
 #### has_clipboard_image
 
 Whether an image is currently available on the clipboard.
+
+#### hide
+
+Hides the OS window without exiting (e.g. when closing to a system tray icon).
 
 #### hit_test
 
@@ -3974,9 +4219,25 @@ Returns the currently selected text from a `.selectable()` element, or "".
 
 Copies an `image.Image` to the system clipboard (as PNG & BMP).
 
+#### set_decorated
+
+Shows or hides standard OS titlebar/border chrome at runtime.
+
 #### set_ime_area
 
 Sets the IME candidate window area (usually the active text caret bounds).
+
+#### set_opacity
+
+Sets window opacity in `0.0..=1.0` (1.0 is fully opaque).
+
+#### set_progress
+
+Updates the OS taskbar/dock progress bar for this window (`value` in `0.0..=1.0`).
+
+#### set_resizable
+
+Enables or disables user window resizing at runtime.
 
 #### set_window_focused
 
@@ -3986,11 +4247,20 @@ Updates window focus state and notifies `on_window_focus`.
 
 The key combination bound to `action`, as text such as "Ctrl+Shift+P", or "" when none is.
 
+#### show
+
+Shows and raises a previously hidden OS window.
+
 #### spawn
 
 Runs `work` on a new thread and then `done` with its result on the window's thread, followed
 by a frame. The result travels between threads, so it is a number, a `String`, a `bool` or
 an `atomic` object; `work` may only capture such values too.
+
+#### spring
+
+A spring-animated value that moves naturally toward `target` using damped harmonic physics.
+Call every frame with the same `key`. The first call snaps directly to `target`.
 
 #### text_width
 
@@ -4005,6 +4275,10 @@ Toggles the interactive layout inspector overlay (also bound to F12).
 A value that moves smoothly to `target` over `seconds` whenever the target changes. Call it
 every frame with the same `key`; the window draws frames until the value arrives. The first
 call returns `target` right away.
+
+#### transition_color
+
+A color that moves smoothly to `target` over `seconds` whenever the target changes.
 
 #### type_text
 
@@ -4073,6 +4347,8 @@ Watches multiple file paths and calls `on_change(changed_path)` whenever any fil
     + on_system_theme_change: ?fn(SystemTheme)()
     // Called when the OS window gains (`true`) or loses (`false`) focus.
     + on_window_focus: ?fn(bool)()
+    // Initial window opacity in `0.0..=1.0` (1.0 is fully opaque).
+    + opacity: f32
     // Rendering backend selection (`auto`, `gpu`, or `software`).
     + renderer: RendererMode
     + resizable: bool
@@ -4160,6 +4436,10 @@ Called when the OS color scheme switches between light and dark.
 #### on_window_focus
 
 Called when the OS window gains (`true`) or loses (`false`) focus.
+
+#### opacity
+
+Initial window opacity in `0.0..=1.0` (1.0 is fully opaque).
 
 #### renderer
 
