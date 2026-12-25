@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Component &amp; Styling Gallery — valk-gui</title>
+  <meta name="description" content="Visual reference of valk-gui elements, layouts, buttons, inputs, tables, tree views, canvas drawing, drag-and-drop, overlays, and themes." />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button class="menu-toggle" aria-label="Toggle sidebar">☰</button>
+        <a href="index.html" class="brand">
+          <span class="brand-mark">UI</span>
+          <span>valk-gui</span>
+          <span class="brand-ver">v0.5</span>
+        </a>
+      </div>
+      <nav class="topbar-nav">
+        <a href="index.html">Overview</a>
+        <a href="tutorial.html">Tutorial</a>
+        <a href="gallery.html" class="active">Components</a>
+        <a href="https://github.com/0xlorenz/valk-gui" class="hide-xs" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group">
+        <div class="nav-group-title">Start Here</div>
+        <a href="index.html">Overview &amp; Install</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Step-by-Step Guide</div>
+        <a href="tutorial.html#setup"><span class="step-n">0</span> Project Setup</a>
+        <a href="tutorial.html#step-1"><span class="step-n">1</span> First Window &amp; Elements</a>
+        <a href="tutorial.html#step-2"><span class="step-n">2</span> Flexbox &amp; Styling</a>
+        <a href="tutorial.html#step-3"><span class="step-n">3</span> State &amp; Events</a>
+        <a href="tutorial.html#step-4"><span class="step-n">4</span> Forms, Inputs &amp; Focus</a>
+        <a href="tutorial.html#step-5"><span class="step-n">5</span> Components, Modals &amp; Themes</a>
+        <a href="tutorial.html#step-6"><span class="step-n">6</span> Animations &amp; Background Work</a>
+        <a href="tutorial.html#testing"><span class="step-n">7</span> Headless Testing</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Component Gallery</div>
+        <a href="#elements" class="active">Elements &amp; Layout</a>
+        <a href="#buttons">Buttons &amp; Actions</a>
+        <a href="#inputs">Inputs &amp; Pickers</a>
+        <a href="#toggles">Checkboxes, Switches &amp; Sliders</a>
+        <a href="#lists">Lists &amp; Data Tables</a>
+        <a href="#tree-editor">TreeView &amp; TextArea</a>
+        <a href="#canvas">Canvas &amp; Charts</a>
+        <a href="#drag-drop">Drag &amp; Drop</a>
+        <a href="#overlays">Modals, Menus &amp; Panels</a>
+        <a href="#themes">Themes &amp; Tokens</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Reference</div>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/theming.md" target="_blank" rel="noopener">Theming Guide ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/api.md" target="_blank" rel="noopener">API Reference ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui" target="_blank" rel="noopener">GitHub Repo ↗</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="prose">
+        <div class="doc-head">
+          <div class="doc-kicker">COMPONENT GALLERY</div>
+          <h1>Components, Layouts &amp; Themes</h1>
+          <p>
+            Every built-in element, widget, overlay, and theme pattern in <code>valk-gui</code> with real screenshots and copyable Valk snippets.
+          </p>
+        </div>
+
+        <div class="filter-bar" role="tablist" aria-label="Filter components by category">
+          <button type="button" class="filter-btn active" data-filter="all">All (10)</button>
+          <button type="button" class="filter-btn" data-filter="layout">Layout</button>
+          <button type="button" class="filter-btn" data-filter="controls">Controls</button>
+          <button type="button" class="filter-btn" data-filter="inputs">Inputs</button>
+          <button type="button" class="filter-btn" data-filter="data">Data &amp; Canvas</button>
+          <button type="button" class="filter-btn" data-filter="overlays">Overlays &amp; Themes</button>
+        </div>
+
+        <!-- 1. ELEMENTS & LAYOUT -->
+        <section id="elements" class="doc-section widget-item" data-cat="layout">
+          <div class="section-heading">
+            <h2>Elements, Flexbox &amp; 2D Grid</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/element.valk" target="_blank" rel="noopener">src/element.valk ↗</a>
+          </div>
+          <p>
+            Compose rows, columns, wrapping strips, fixed-column grids (<code>grid(n)</code> + <code>col_span(k)</code>), scrollable containers, gradients, borders, shadows, images (<code>gui.img</code>), and SVG icons (<code>gui.icon</code> / <code>gui.svg_bytes</code>).
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Flexbox, Grid &amp; Gradients</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">let header = gui.div().flex().items_center().justify_between().px(20).h(56)
+    .bg_gradient(t.surface, t.background, 180)
+    .border_b(1).border_color(t.border)
+    .child(gui.div().flex().items_center().gap(10)
+        .child(gui.icon(.grid, 20).text_color(t.accent))
+        .child(gui.div().text_lg().font_semibold().child("Workspace")))
+    .child(gui.badge("v0.5", t.accent))
+
+let cards = gui.div().grid(3).gap(16)
+    .child(gui.card(win).col_span(2).child("Primary chart"))
+    .child(gui.card(win).child("Summary"))</code></pre>
+          </div>
+        </section>
+
+        <!-- 2. BUTTONS & ACTIONS -->
+        <section id="buttons" class="doc-section widget-item" data-cat="controls">
+          <div class="section-heading">
+            <h2>Buttons, Icons, Badges &amp; Tabs</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/components.valk" target="_blank" rel="noopener">src/components.valk ↗</a>
+          </div>
+          <p>
+            Stateless helpers return a styled <code>gui.Div</code> that you can chain further: <code>button</code>, <code>button_primary</code>, <code>button_danger</code>, <code>button_ghost</code>, <code>icon_button</code>, <code>tabs</code>, <code>segmented</code>, <code>breadcrumbs</code>, <code>pagination</code>, <code>badge</code>, <code>tag</code>, <code>kbd</code>, <code>avatar</code>, <code>card</code>, and 155+ crisp line icons via <code>gui.icon(...)</code>.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/gallery.png" alt="Component gallery showing Primary, Secondary, icon, and Disabled buttons alongside Inputs, Choices, Progress, Avatars, Badges, and Kbd hints" />
+            </div>
+            <figcaption class="term-caption">
+              <span><code>examples/gallery</code> — Controls, Avatars, Badges &amp; Shortcuts</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Buttons, Tabs, Avatars &amp; Badges</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">gui.div().flex().flex_wrap().items_center().gap(8)
+    .child(gui.button_primary(win, "Save", .check).on_click(fn(e) { this.save() }))
+    .child(gui.button(win, "Download", .download))
+    .child(gui.button_danger(win, "Delete", .trash))
+    .child(gui.button_ghost(win, "Cancel"))
+    .child(gui.icon_button(win, .settings).tooltip("Settings"))
+
+gui.tabs(win, "tabs", .{ "Controls", "Icons", "Text" }, this.tab, fn(i) { this.tab = i })
+gui.segmented(win, "mode", .{ "Overview", "Pickers", "Markdown" }, this.seg, fn(i) { this.seg = i })
+gui.avatar("Ada Lovelace", gui.rgb(0xf97316))
+gui.badge("Online", gui.rgb(0x22c55e))
+gui.kbd(win, "Ctrl+K")</code></pre>
+          </div>
+        </section>
+
+        <!-- 3. INPUTS & PICKERS -->
+        <section id="inputs" class="doc-section widget-item" data-cat="inputs">
+          <div class="section-heading">
+            <h2>Inputs, Selects &amp; Pickers</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/widgets_extra.valk" target="_blank" rel="noopener">src/widgets_extra.valk ↗</a>
+          </div>
+          <p>
+            Single-line <code>TextInput</code> (password masking, <code>read_only</code>, <code>max_length</code>, <code>leading_icon</code>, <code>clearable</code>, clipboard, undo), dropdown <code>Select</code>, searchable <code>Combobox</code>, <code>MultiSelect</code>, <code>NumberInput</code>, <code>DatePicker</code>, and <code>ColorPicker</code>.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Stateful form controls</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">class FormState {
+    name: gui.TextInput (gui.TextInput.new("Your name"))
+    size: gui.Select (gui.Select.new(.{ "Small", "Medium", "Large" }, 1))
+    lang: gui.Combobox (gui.Combobox.new(.{ "Valk", "Rust", "Zig", "Go" }))
+    targets: gui.MultiSelect (gui.MultiSelect.new(.{ "Linux", "macOS", "Windows" }))
+    count: gui.NumberInput (gui.NumberInput.new(42, 0, 100, 1))
+    date: gui.DatePicker (gui.DatePicker.new(2026, 11, 28))
+    color: gui.ColorPicker (gui.ColorPicker{})
+}</code></pre>
+          </div>
+        </section>
+
+        <!-- 4. CHECKBOXES, SWITCHES & SLIDERS -->
+        <section id="toggles" class="doc-section widget-item" data-cat="controls">
+          <div class="section-heading">
+            <h2>Checkboxes, Radios, Switches, Sliders &amp; Progress</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/components.valk" target="_blank" rel="noopener">src/components.valk ↗</a>
+          </div>
+          <p>
+            Accessible toggles and numeric controls including indeterminate checkboxes, radio groups, switches, continuous <code>slider</code> and <code>range_slider</code>, determinate and indeterminate <code>progress</code> bars, <code>spinner</code>, and <code>skeleton</code> loaders.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Toggles, sliders &amp; indicators</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">gui.checkbox(win, this.checked, "Send updates").on_click(fn(e) { this.checked = !this.checked })
+gui.radio(win, this.plan == 1, "Pro").on_click(fn(e) { this.plan = 1 })
+gui.switch(win, this.dark).on_click(fn(e) { this.dark = !this.dark })
+
+gui.slider(win, this.volume, fn(v) { this.volume = v })
+gui.progress(win, this.volume)
+gui.spinner(win)
+gui.skeleton(win, 120, 14)</code></pre>
+          </div>
+        </section>
+
+        <!-- 5. LISTS & TABLES -->
+        <section id="lists" class="doc-section widget-item" data-cat="data">
+          <div class="section-heading">
+            <h2>Virtualized Lists &amp; Sortable Data Tables</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/list.valk" target="_blank" rel="noopener">src/list.valk ↗</a>
+          </div>
+          <p>
+            Render thousands of rows at 60 FPS with <code>gui.uniform_list()</code> (builds only visible rows) and <code>gui.Table</code> (O(N log N) sorting, resizable/aligned columns, synced horizontal scrolling).
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/dashboard.png" alt="Dashboard with sortable 5,000-row orders table, search bar, avatars, and status badges" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span><code>examples/dashboard</code> — 5,000-row virtualized &amp; sortable orders list</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>uniform_list &amp; Table</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// Virtualized fixed-height list (10,000 rows, only visible rows are built)
+gui.uniform_list(win, "rows", 10000, 30, fn(i) {
+    return gui.div().flex().items_center().px(12).gap(10).text_sm()
+        .child("#%i")
+        .child("Sample %i of 10000")
+}).flex_1()
+
+// Built-in sortable data table
+this.table.columns = .{
+    gui.TableColumn.new("widget", "Widget", 160),
+    gui.TableColumn.new("category", "Category", 120),
+    gui.TableColumn.new("status", "Status", 90)
+}
+this.table.rows = .{
+    .{ "SplitPane", "Layout", "Ready" },
+    .{ "TreeView", "Navigation", "Ready" }
+}
+this.table.render(win).h(260)</code></pre>
+          </div>
+        </section>
+
+        <!-- 6. TREEVIEW & TEXTAREA -->
+        <section id="tree-editor" class="doc-section widget-item" data-cat="inputs">
+          <div class="section-heading">
+            <h2>TreeView, SplitPane &amp; Multiline TextArea</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/text_area.valk" target="_blank" rel="noopener">src/text_area.valk ↗</a>
+          </div>
+          <p>
+            Build IDE-class interfaces with resizable <code>gui.SplitPane</code>, virtualized <code>gui.TreeView</code> (with cycle guards), and <code>gui.TextArea</code> supporting wrapping, line numbers, per-line syntax highlighting callbacks, find &amp; replace, undo/redo, and read-only mode.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/editor.png" alt="Code editor built with valk-gui showing file tree sidebar, tab bar, syntax-highlighted TextArea with line numbers, and status bar" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span><code>examples/editor</code> — File tree, tabs, syntax-highlighted TextArea &amp; command palette</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>SplitPane, TreeView &amp; Markdown</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">let src_dir = gui.TreeNode.new("src", "src", .folder)
+    .add(gui.TreeNode.new("window", "window.valk", .file_code))
+    .add(gui.TreeNode.new("widgets", "widgets_extra.valk", .file_code))
+src_dir.expanded = true
+this.tree.roots = .{ src_dir }
+
+let split = gui.SplitPane.horizontal(0.25)
+split.render(win,
+    this.tree.render(win).size_full(),
+    this.editor.render(win).size_full()
+).flex_1()</code></pre>
+          </div>
+        </section>
+
+        <!-- 7. CANVAS & CHARTS -->
+        <section id="canvas" class="doc-section widget-item" data-cat="data">
+          <div class="section-heading">
+            <h2>Canvas &amp; Custom Drawing</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/draw.valk" target="_blank" rel="noopener">src/draw.valk ↗</a>
+          </div>
+          <p>
+            Drop down to analytical SDF primitives anywhere in your layout with <code>gui.canvas(fn(p, b) { ... })</code>: rounded rects, lines, polylines, triangles, circles, arcs, images, and text.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/showcase.png" alt="Interactive sine-wave canvas controlled by frequency and amplitude sliders above a 10,000-row virtualized list" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span><code>examples/showcase</code> — Live sine-wave <code>gui.canvas()</code> paired with sliders and a 10,000-row list</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Canvas Painter</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">gui.canvas(fn(p, b) {
+    p.fill(b, gui.rgb(0x1e1f22), 6)
+    p.line(b.x, b.bottom, b.right, b.y, gui.rgb(0x3b82f6), 2)
+    p.circle(b.center.x, b.center.y, 10, gui.white())
+    p.text(b.x + 8, b.y + 8, "Chart", gui.white(), 14)
+}).size_full()</code></pre>
+          </div>
+        </section>
+
+        <!-- 8. DRAG & DROP -->
+        <section id="drag-drop" class="doc-section widget-item" data-cat="controls">
+          <div class="section-heading">
+            <h2>Drag &amp; Drop</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/examples/kanban/src/main.valk" target="_blank" rel="noopener">examples/kanban ↗</a>
+          </div>
+          <p>
+            Make any element draggable with a custom floating preview via <code>.draggable(payload, preview_fn)</code>, highlight drop zones with <code>.drag_over(...)</code>, and accept drops with <code>.on_drop(fn(payload) { ... })</code>. Check <code>win.dragging()</code> to dim the source element while in flight.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/kanban.png" alt="Kanban board with four columns, draggable cards, priority badges, user avatars, search filter, and New card button" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span><code>examples/kanban</code> — Drag-and-drop board with card dialogs, menus &amp; keyboard shortcuts</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Draggable card &amp; drop column</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// Draggable card with custom floating preview
+gui.div().p(12).rounded(8).bg(t.background).border(1).border_color(t.border)
+    .when(win.dragging() == card.id.to(String), fn(d) { d.opacity(0.35) })
+    .draggable(card.id.to(String), fn() gui.Div {
+        return gui.div().w(256).p(12).rounded(8).bg(t.elevated).border(1).border_color(t.accent)
+            .child(card.title)
+    })
+
+// Drop target column
+gui.div().w(280).p(12).rounded(12).bg(t.surface).border(1).border_color(t.border)
+    .drag_over(fn(s) { s.border_color(t.accent).bg(t.elevated) })
+    .on_drop(fn(payload) { this.move_card(payload.to(uint) ! 0, col_idx) })</code></pre>
+          </div>
+        </section>
+
+        <!-- 9. OVERLAYS -->
+        <section id="overlays" class="doc-section widget-item" data-cat="overlays">
+          <div class="section-heading">
+            <h2>Modals, Menus, CommandPalette, Toasts &amp; Panels</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/src/widgets_extra.valk" target="_blank" rel="noopener">src/widgets_extra.valk ↗</a>
+          </div>
+          <p>
+            Layer overlays cleanly above your UI with <code>gui.modal</code> + <code>gui.dialog</code>, <code>gui.Popup</code> + <code>gui.menu</code>, <code>gui.Popover</code>, <code>gui.CommandPalette</code>, <code>gui.ToastStack</code>, <code>gui.MenuBar</code> (native <code>NSMenu</code> on macOS), and draggable/resizable <code>gui.PanelStack</code> floating windows.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>CommandPalette, ToastStack &amp; PanelStack</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// Fuzzy-searchable command palette
+this.palette.items = .{
+    gui.CommandItem.new("Switch to Nord Theme", fn() { win.theme = gui.Theme.nord() })
+        .with_category("Theme").with_icon(.palette)
+}
+this.palette.show(win)
+
+// Timed toast notifications
+this.toasts.push(win, "Build succeeded", .success, 3.0, "0 warnings, all tests passed.")
+
+// Floating in-window panels (drag title bar, resize from corner)
+let stack = gui.PanelStack{}
+stack.add(gui.Panel.new("Notes", fn() gui.Div { return notes.render(win) }).move_to(40, 40).resize(320, 220))</code></pre>
+          </div>
+        </section>
+
+        <!-- 10. THEMES -->
+        <section id="themes" class="doc-section widget-item" data-cat="overlays">
+          <div class="section-heading">
+            <h2>Themes, Semantic Tokens &amp; OS Sync</h2>
+            <a class="source-link" href="https://github.com/0xlorenz/valk-gui/blob/main/docs/theming.md" target="_blank" rel="noopener">docs/theming.md ↗</a>
+          </div>
+          <p>
+            Six built-in presets (<code>dark</code>, <code>light</code>, <code>nord</code>, <code>dracula</code>, <code>catppuccin</code>, <code>high_contrast</code>), automatic OS appearance detection via <code>gui.system_theme()</code>, live <code>on_system_theme_change</code> callbacks, global font scaling (<code>with_scale</code>), and control density (<code>with_density</code>).
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Theme presets, OS sync &amp; custom tokens</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// Match the operating system theme at startup
+let initial = gui.system_theme() == .light ? gui.Theme.light() : gui.Theme.dark()
+
+// Or start from a preset and customize tokens
+let brand = gui.Theme.catppuccin().with_scale(1.1).with_density(0.95)
+brand.accent = gui.rgb(0x10b981)
+brand.accent_hover = gui.rgb(0x34d399)
+brand.radius = 10
+
+gui.run(app, .{
+    title: "My App",
+    theme: brand,
+    on_system_theme_change: fn(mode) {
+        // React when the user toggles OS light/dark mode
+    }
+}) ! {}</code></pre>
+          </div>
+
+          <div class="page-pager">
+            <a href="tutorial.html" class="pager-link">
+              <span class="pager-dir">&larr; Previous</span>
+              <span class="pager-title">Step-by-Step Guide</span>
+            </a>
+            <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/api.md" class="pager-link next" target="_blank" rel="noopener">
+              <span class="pager-dir">Reference ↗</span>
+              <span class="pager-title">Full API Docs</span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

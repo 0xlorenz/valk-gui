@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Step-by-Step Guide — valk-gui</title>
+  <meta name="description" content="Build desktop GUI apps in Valk step by step: windows, flexbox styling, state & events, forms & focus, components, modals, themes, animations, and headless testing." />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button class="menu-toggle" aria-label="Toggle sidebar">☰</button>
+        <a href="index.html" class="brand">
+          <span class="brand-mark">UI</span>
+          <span>valk-gui</span>
+          <span class="brand-ver">v0.5</span>
+        </a>
+      </div>
+      <nav class="topbar-nav">
+        <a href="index.html">Overview</a>
+        <a href="tutorial.html" class="active">Tutorial</a>
+        <a href="gallery.html">Components</a>
+        <a href="https://github.com/0xlorenz/valk-gui" class="hide-xs" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group">
+        <div class="nav-group-title">Start Here</div>
+        <a href="index.html">Overview &amp; Install</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Step-by-Step Guide</div>
+        <a href="#setup" class="active"><span class="step-n">0</span> Project Setup</a>
+        <a href="#step-1"><span class="step-n">1</span> First Window &amp; Elements</a>
+        <a href="#step-2"><span class="step-n">2</span> Flexbox &amp; Styling</a>
+        <a href="#step-3"><span class="step-n">3</span> State &amp; Events</a>
+        <a href="#step-4"><span class="step-n">4</span> Forms, Inputs &amp; Focus</a>
+        <a href="#step-5"><span class="step-n">5</span> Components, Modals &amp; Themes</a>
+        <a href="#step-6"><span class="step-n">6</span> Animations &amp; Background Work</a>
+        <a href="#testing"><span class="step-n">7</span> Headless Testing</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Component Gallery</div>
+        <a href="gallery.html#elements">Elements &amp; Layout</a>
+        <a href="gallery.html#buttons">Buttons &amp; Actions</a>
+        <a href="gallery.html#inputs">Inputs &amp; Pickers</a>
+        <a href="gallery.html#toggles">Checkboxes, Switches &amp; Sliders</a>
+        <a href="gallery.html#lists">Lists &amp; Data Tables</a>
+        <a href="gallery.html#tree-editor">TreeView &amp; TextArea</a>
+        <a href="gallery.html#canvas">Canvas &amp; Charts</a>
+        <a href="gallery.html#drag-drop">Drag &amp; Drop</a>
+        <a href="gallery.html#overlays">Modals, Menus &amp; Panels</a>
+        <a href="gallery.html#themes">Themes &amp; Tokens</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Reference</div>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/theming.md" target="_blank" rel="noopener">Theming Guide ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/api.md" target="_blank" rel="noopener">API Reference ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui" target="_blank" rel="noopener">GitHub Repo ↗</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="prose">
+        <div class="doc-head">
+          <div class="doc-kicker">STEP-BY-STEP GUIDE</div>
+          <h1>Building Desktop Apps with valk-gui</h1>
+          <p>
+            Follow Steps 0 through 7 in order. Your state lives in plain Valk classes, <code>render(win)</code> builds a tree of styled <code>gui.Div</code> elements every frame, and the window sleeps between events.
+          </p>
+        </div>
+
+        <!-- STEP 0 -->
+        <section id="setup" class="doc-section">
+          <span class="step-label">STEP 0</span>
+          <div class="section-heading">
+            <h2>Project Setup</h2>
+          </div>
+          <p>
+            Create a new project directory, install <code>valk-gui</code> (and prebuilt SDL3 binaries via <code>valk-sdl --libs</code> if you do not have system SDL3 installed), and run your app:
+          </p>
+
+          <div class="cmd-row">
+            <span class="cmd-text"><span class="prompt">$</span>mkdir myapp &amp;&amp; cd myapp &amp;&amp; vman install github.com/0xlorenz/valk-gui</span>
+            <button type="button" class="copy-btn" data-copy="mkdir myapp && cd myapp && vman install github.com/0xlorenz/valk-gui">Copy</button>
+          </div>
+
+          <div class="cmd-row">
+            <span class="cmd-text"><span class="prompt">$</span>valk build . --run</span>
+            <button type="button" class="copy-btn" data-copy="valk build . --run">Copy</button>
+          </div>
+
+          <div class="note">
+            <strong>Bundled SDL3:</strong> <code>valk-sdl</code> ships prebuilt static/universal SDL3 binaries for Linux, macOS, and Windows. Enable <code>"libs": true</code> on <code>sdl</code> in <code>valk.json</code> (or run <code>vman install github.com/0xlorenz/valk-sdl --libs</code>).
+          </div>
+        </section>
+
+        <!-- STEP 1 -->
+        <section id="step-1" class="doc-section">
+          <span class="step-label">STEP 1</span>
+          <div class="section-heading">
+            <h2>First Window &amp; Elements</h2>
+          </div>
+          <p>
+            Implement <code>gui.Render</code> on any class and return a <code>gui.Div</code> from <code>render(win: gui.Window)</code>. Everything in <code>valk-gui</code> is a <code>gui.Div</code>: containers via <code>gui.div()</code>, text via <code>.child("...")</code> or <code>gui.text("...")</code>, images via <code>gui.img(path)</code>, and custom vector graphics via <code>gui.canvas(fn)</code>.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/hello.png" alt="First window showing Hello, Valk!, four colored rounded squares, and a working counter with minus and plus buttons" />
+            </div>
+            <figcaption class="term-caption">
+              <span>Output of <code>examples/hello</code></span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>main.valk</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">use gui
+
+class Counter is gui.Render {
+    count: int (0)
+
+    fn render(win: gui.Window) gui.Div {
+        return gui.div().size_full().center().gap(16).text_xl()
+            .child("Hello, Valk!")
+            .child(gui.div().flex().gap(8)
+                .child(gui.div().size(32).rounded(6).bg(gui.rgb(0xef4444)))
+                .child(gui.div().size(32).rounded(6).bg(gui.rgb(0x22c55e)))
+                .child(gui.div().size(32).rounded(6).bg(gui.rgb(0x3b82f6)))
+                .child(gui.div().size(32).rounded(6).bg(gui.rgb(0xeab308))))
+            .child(gui.div().flex().items_center().gap(12)
+                .child(gui.button(win, "−").w(40).on_click(fn(e) { this.count-- }))
+                .child(gui.div().w(60).text_center().font_semibold().child("%{this.count}"))
+                .child(gui.button_primary(win, "+").id("increment").w(40).on_click(fn(e) { this.count++ })))
+    }
+}
+
+fn main() {
+    gui.run(Counter{}, .{ title: "Hello", width: 480, height: 320 }) ! print("Could not open a window\n")
+}</code></pre>
+          </div>
+        </section>
+
+        <!-- STEP 2 -->
+        <section id="step-2" class="doc-section">
+          <span class="step-label">STEP 2</span>
+          <div class="section-heading">
+            <h2>Flexbox Layout &amp; Chained Styling</h2>
+          </div>
+          <p>
+            Containers default to a vertical column (<code>flex_col()</code>). Call <code>flex()</code> or <code>flex_row()</code> for a horizontal row, or <code>grid(columns)</code> with <code>col_span(n)</code> for CSS-like grids. Text styles inherit down to children, and state modifiers like <code>.hover(...)</code>, <code>.active(...)</code>, <code>.focus_visible(...)</code>, and <code>.when(cond, ...)</code> keep conditional styling declarative.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Status pill &amp; interactive card</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">let t = win.theme
+
+let badge = gui.div().flex().items_center().gap(8).px(12).h(36)
+    .bg(t.surface).rounded(8).border(1).border_color(t.border)
+    .text_sm().font_medium().text_color(t.text)
+    .child(gui.div().size(10).rounded_full().bg(gui.rgb(0x22c55e)))
+    .child("Online")
+
+let card = gui.div().p(16).gap(10).rounded(10)
+    .bg(t.surface).border(1).border_color(t.border).shadow_sm()
+    .cursor_pointer()
+    .hover(fn(s) { s.bg(t.elevated).border_color(t.muted) })
+    .active(fn(s) { s.bg(t.background) })
+    .when(selected, fn(d) { d.border(2).border_color(t.accent) })
+    .child(badge)</code></pre>
+          </div>
+
+          <div class="note">
+            <strong>Colors &amp; units:</strong> Sizes are in logical pixels. Build colors with <code>gui.rgb(0xRRGGBB)</code>, <code>gui.rgba(0xRRGGBBAA)</code>, or <code>gui.hsla(h, s, l, a)</code>, and adjust them with <code>.opacity(a)</code>, <code>.lighten(n)</code>, <code>.darken(n)</code>, and <code>.mix(other, t)</code>.
+          </div>
+        </section>
+
+        <!-- STEP 3 -->
+        <section id="step-3" class="doc-section">
+          <span class="step-label">STEP 3</span>
+          <div class="section-heading">
+            <h2>State, Events &amp; Scrolling Lists</h2>
+          </div>
+          <p>
+            Event closures mutate your class fields directly; <code>valk-gui</code> redraws automatically after every input event. Give scrollable containers an <code>.id(...)</code> so scroll positions survive tree updates. Below is the core of the included <code>todo</code> app: sidebar filter tabs, a scrollable task list, and a live completion bar.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/todo.png" alt="Tasks app with left filter sidebar, TextInput, Add button, checkboxes, Delete links, dark mode switch, and bottom progress bar" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span>Output of <code>examples/todo</code></span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>TodoApp — state, filters, and events</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">class Task {
+    title: String
+    done: bool (false)
+}
+
+class TodoApp is gui.Render {
+    tasks: Array[Task] (.{})
+    input: gui.TextInput (gui.TextInput.new("What needs to be done?"))
+    filter: String ("All")
+    dark: bool (true)
+
+    fn add() {
+        let title = this.input.text.trim()
+        if title.length == 0 : return
+        this.tasks.append(Task{ title: title })
+        this.input.set_text("")
+    }
+
+    fn render(win: gui.Window) gui.Div {
+        win.theme = this.dark ? gui.Theme.dark() : gui.Theme.light()
+        let t = win.theme
+        this.input.on_submit = fn(text: String) { this.add() }
+
+        let list = gui.div().id("list").flex_1().overflow_y_scroll().gap(2)
+        each this.tasks as task, i {
+            if this.filter == "Open" && task.done : continue
+            if this.filter == "Done" && !task.done : continue
+            list.child(gui.div().id("task-%i").flex().items_center().gap(10).px(10).py(8).rounded(t.radius)
+                .hover(fn(s) { s.bg(t.surface) })
+                .child(gui.checkbox(win, task.done, "").on_click(fn(e) { task.done = !task.done }))
+                .child(gui.div().flex_1().truncate().when(task.done, fn(d) { d.text_color(t.muted) }).child(task.title))
+                .child(gui.div().px(8).py(2).rounded(4).text_color(t.muted).cursor_pointer()
+                    .hover(fn(s) { s.text_color(t.danger).bg(t.danger.opacity(0.12)) })
+                    .on_click(fn(e) { this.tasks.remove_value(task) })
+                    .child("Delete")))
+        }
+        return gui.div().size_full().p(20).gap(14).bg(t.background).text_color(t.text)
+            .child(gui.div().flex().gap(8)
+                .child(gui.div().flex_1().child(this.input.render(win)))
+                .child(gui.button_primary(win, "Add").on_click(fn(e) { this.add() })))
+            .child(list)
+    }
+}</code></pre>
+          </div>
+        </section>
+
+        <!-- STEP 4 -->
+        <section id="step-4" class="doc-section">
+          <span class="step-label">STEP 4</span>
+          <div class="section-heading">
+            <h2>Forms, Inputs, Focus &amp; Shortcuts</h2>
+          </div>
+          <p>
+            Store stateful controls like <code>gui.TextInput</code>, <code>gui.TextArea</code>, and <code>gui.Select</code> on your app class so cursor position, selection, and undo history persist across frames. For custom keyboard-navigable elements, attach a <code>gui.FocusHandle</code> and bind cross-platform shortcuts with <code>win.bind()</code> (where <code>secondary</code> maps to Command on macOS and Control on Linux/Windows).
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>FocusHandle &amp; key bindings</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">class Editor is gui.Render {
+    focus: ?gui.FocusHandle (null)
+    bound: bool (false)
+
+    fn render(win: gui.Window) gui.Div {
+        if !this.bound {
+            win.bind("secondary-s", "save") _
+            win.bind("secondary-shift-p", "palette") _
+            this.bound = true
+        }
+        let focus = this.focus ?? win.focus_handle()
+        this.focus = focus
+
+        return gui.div().size_full().track_focus(focus)
+            .focus_visible(fn(s) { s.border(2).border_color(win.theme.ring) })
+            .on_action("save", fn() { this.save() })
+            .on_key_down(fn(e) {
+                if e.key == .escape : this.close_overlay()
+            })
+            .on_input(fn(text) { this.insert(text) })
+    }
+}</code></pre>
+          </div>
+
+          <div class="note">
+            <strong>Dismiss stack:</strong> Pressing <code>Escape</code> runs the innermost <code>.on_dismiss(...)</code> handler in the tree, automatically closing open context menus, popovers, command palettes, and modal dialogs.
+          </div>
+        </section>
+
+        <!-- STEP 5 -->
+        <section id="step-5" class="doc-section">
+          <span class="step-label">STEP 5</span>
+          <div class="section-heading">
+            <h2>Components, Modals &amp; Themes</h2>
+          </div>
+          <p>
+            Every built-in component reads its colors, border radius, font scale, and control density from <code>win.theme</code>. Switch among the six built-in presets (<code>dark</code>, <code>light</code>, <code>nord</code>, <code>dracula</code>, <code>catppuccin</code>, <code>high_contrast</code>) at any time, and layer floating context menus, dialogs, or draggable panels above your workspace.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/gallery.png" alt="Component gallery displaying buttons, text inputs, select dropdown, checkboxes, switches, radios, sliders, progress bar, avatars, badges, and keyboard hints" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span>Built-in components styled by <code>win.theme</code> (<code>examples/gallery</code>)</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Context menu, confirmation modal &amp; themes</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// Switch theme preset + customize scale &amp; density
+win.theme = gui.Theme.catppuccin().with_scale(1.05).with_density(0.95)
+
+// Context menu opened on right-click
+let root = gui.div().size_full().bg(win.theme.background).text_color(win.theme.text)
+    .on_mouse_down(fn(e) {
+        if e.button == .right : this.menu.open_at(e.x, e.y)
+    })
+    .child(this.menu.render(win, gui.menu(win, .{
+        gui.MenuItem.new("Copy", fn() { this.copy_text() }).with_icon(.copy).with_shortcut("Ctrl+C"),
+        gui.MenuItem.line(),
+        gui.MenuItem.new("Delete", fn() { this.show_dialog = true }).with_icon(.trash).as_danger()
+    }, fn() { this.menu.close() })))
+
+// Centered modal dialog with dimmed backdrop
+if this.show_dialog {
+    root.child(gui.modal(win, gui.dialog(win, "Delete item?",
+        gui.div().text_color(win.theme.muted).child("You can still restore it from trash for 30 days."),
+        .{
+            gui.button(win, "Cancel").on_click(fn(e) { this.show_dialog = false }),
+            gui.button_danger(win, "Delete").on_click(fn(e) { this.delete_selected() })
+        }
+    ), fn() { this.show_dialog = false }))
+}</code></pre>
+          </div>
+        </section>
+
+        <!-- STEP 6 -->
+        <section id="step-6" class="doc-section">
+          <span class="step-label">STEP 6</span>
+          <div class="section-heading">
+            <h2>Timers, Animations &amp; Background Work</h2>
+          </div>
+          <p>
+            Keep the UI responsive while animating values or doing slow I/O. Use <code>win.after()</code> and <code>win.every()</code> for timers, <code>win.transition()</code> / <code>win.transition_color()</code> / <code>win.spring()</code> for smooth interpolation, and <code>win.spawn()</code> to run blocking work on a worker thread and apply the result safely on the UI thread.
+          </p>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/dashboard.png" alt="Live dashboard using win.every timers, smooth value transitions, background win.spawn refresh, and a 5,000-row virtualized table" loading="lazy" />
+            </div>
+            <figcaption class="term-caption">
+              <span>Live ticking metrics, eased transitions &amp; background refresh (<code>examples/dashboard</code>)</span>
+              <span>Click to zoom</span>
+            </figcaption>
+          </figure>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>Timers, spring animations &amp; win.spawn()</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">// One-shot and recurring timers
+win.after(2.5, fn() { this.toast = "" })
+let live = win.every(2.0, fn() { this.tick() }) // call live.cancel() to stop
+
+// Smoothly ease numbers, colors, and spring-driven drawers
+let panel_w = win.transition("sidebar", this.open ? 240 : 0, 0.2, .ease_out)
+let badge_bg = win.transition_color("status", this.ok ? gui.rgb(0x22c55e) : gui.rgb(0xef4444), 0.2)
+let drawer_t = win.spring("drawer", this.drawer_open ? 1 : 0)
+
+// Run slow work off the UI thread; second closure runs back on the window thread
+win.spawn[String](fn() String {
+    return fetch_report()
+}, fn(report) {
+    this.report = report
+    this.loading = false
+}) _</code></pre>
+          </div>
+        </section>
+
+        <!-- STEP 7 -->
+        <section id="testing" class="doc-section">
+          <span class="step-label">STEP 7</span>
+          <div class="section-heading">
+            <h2>Headless Testing</h2>
+          </div>
+          <p>
+            Test layouts, clicks, keyboard focus, timers, and background tasks without opening a window using <code>gui.headless(app, width, height)</code>. It computes layout and paints into <code>win.scene</code> deterministically in CI.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>tests/counter.valk</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">use gui
+
+test "the counter increments on click" {
+    let app = Counter{}
+    let win = gui.headless(app, 480, 320)
+
+    win.click_on("increment")        // targets the element with .id("increment")
+    assert(app.count == 1)
+    assert(win.scene.has_text("1"))
+
+    win.press(.tab)
+    win.type_text("hello")
+    win.advance(1.5)                 // advance clock for timers &amp; transitions
+    win.wait_tasks()                 // wait for win.spawn() background tasks
+}</code></pre>
+          </div>
+
+          <div class="note">
+            <strong>Visual snapshots:</strong> Run any built app with <code>VALK_GUI_SCREENSHOT=out.png ./my-app</code> to save the third rendered frame to PNG and exit cleanly, or press <code>F12</code> inside any window for the built-in layout inspector.
+          </div>
+
+          <div class="page-pager">
+            <a href="index.html" class="pager-link">
+              <span class="pager-dir">&larr; Previous</span>
+              <span class="pager-title">Overview &amp; Install</span>
+            </a>
+            <a href="gallery.html" class="pager-link next">
+              <span class="pager-dir">Next &rarr;</span>
+              <span class="pager-title">Component &amp; Styling Gallery</span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

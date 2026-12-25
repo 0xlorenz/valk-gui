@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>valk-gui — Documentation &amp; Examples</title>
+  <meta name="description" content="GPUI-inspired desktop GUI library for Valk with flexbox layout, Tailwind-like chained styling, built-in components, themes, and headless testing." />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button class="menu-toggle" aria-label="Toggle sidebar">☰</button>
+        <a href="index.html" class="brand">
+          <span class="brand-mark">UI</span>
+          <span>valk-gui</span>
+          <span class="brand-ver">v0.5</span>
+        </a>
+      </div>
+      <nav class="topbar-nav">
+        <a href="index.html" class="active">Overview</a>
+        <a href="tutorial.html">Tutorial</a>
+        <a href="gallery.html">Components</a>
+        <a href="https://github.com/0xlorenz/valk-gui" class="hide-xs" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group">
+        <div class="nav-group-title">Start Here</div>
+        <a href="index.html" class="active">Overview &amp; Install</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Step-by-Step Guide</div>
+        <a href="tutorial.html#setup"><span class="step-n">0</span> Project Setup</a>
+        <a href="tutorial.html#step-1"><span class="step-n">1</span> First Window &amp; Elements</a>
+        <a href="tutorial.html#step-2"><span class="step-n">2</span> Flexbox &amp; Styling</a>
+        <a href="tutorial.html#step-3"><span class="step-n">3</span> State &amp; Events</a>
+        <a href="tutorial.html#step-4"><span class="step-n">4</span> Forms, Inputs &amp; Focus</a>
+        <a href="tutorial.html#step-5"><span class="step-n">5</span> Components, Modals &amp; Themes</a>
+        <a href="tutorial.html#step-6"><span class="step-n">6</span> Animations &amp; Background Work</a>
+        <a href="tutorial.html#testing"><span class="step-n">7</span> Headless Testing</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Component Gallery</div>
+        <a href="gallery.html#elements">Elements &amp; Layout</a>
+        <a href="gallery.html#buttons">Buttons &amp; Actions</a>
+        <a href="gallery.html#inputs">Inputs &amp; Pickers</a>
+        <a href="gallery.html#toggles">Checkboxes, Switches &amp; Sliders</a>
+        <a href="gallery.html#lists">Lists &amp; Data Tables</a>
+        <a href="gallery.html#tree-editor">TreeView &amp; TextArea</a>
+        <a href="gallery.html#canvas">Canvas &amp; Charts</a>
+        <a href="gallery.html#drag-drop">Drag &amp; Drop</a>
+        <a href="gallery.html#overlays">Modals, Menus &amp; Panels</a>
+        <a href="gallery.html#themes">Themes &amp; Tokens</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">Reference</div>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/theming.md" target="_blank" rel="noopener">Theming Guide ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/api.md" target="_blank" rel="noopener">API Reference ↗</a>
+        <a href="https://github.com/0xlorenz/valk-gui" target="_blank" rel="noopener">GitHub Repo ↗</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="prose">
+        <div class="doc-head">
+          <div class="doc-kicker">GETTING STARTED</div>
+          <h1>valk-gui</h1>
+          <p>
+            A GPUI-inspired desktop GUI library for Valk with flexbox layout, Tailwind-like chained styling,
+            analytical SDF &amp; TrueType rendering, built-in components, themes, and headless UI testing.
+          </p>
+          <div class="btn-row">
+            <a href="tutorial.html" class="btn btn-primary">Start the Step-by-Step Guide &rarr;</a>
+            <a href="gallery.html" class="btn btn-secondary">Browse Component Gallery</a>
+          </div>
+        </div>
+
+        <section class="doc-section">
+          <div class="section-heading">
+            <h2>1. Install</h2>
+          </div>
+          <p>
+            Requires Valk <code>0.12.0</code> or newer. <code>valk-sdl</code> bundles prebuilt SDL3 libraries for Linux, macOS, and Windows—no system SDL3 installation is needed when <code>"libs": true</code> is enabled.
+          </p>
+
+          <div class="cmd-row">
+            <span class="cmd-text"><span class="prompt">$</span>vman install github.com/0xlorenz/valk-gui</span>
+            <button type="button" class="copy-btn" data-copy="vman install github.com/0xlorenz/valk-gui">Copy</button>
+          </div>
+
+          <figure class="term-figure">
+            <div class="term-frame">
+              <img src="images/dashboard.png" alt="Sales dashboard built with valk-gui showing sidebar navigation, KPI cards, interactive area and donut charts, and a sortable 5,000-row table" />
+            </div>
+            <figcaption class="term-caption">
+              <span>Live analytics dashboard built with <code>valk-gui</code> (<code>make dashboard</code>).</span>
+              <span>Click image to zoom</span>
+            </figcaption>
+          </figure>
+        </section>
+
+        <section class="doc-section">
+          <div class="section-heading">
+            <h2>2. Read in Order</h2>
+          </div>
+          <p>Everything in these docs is organized into two clear sections—plus the theming guide and generated API reference:</p>
+
+          <div class="path-list">
+            <a href="tutorial.html" class="path-item">
+              <div>
+                <h3>Part 1 — Step-by-Step Guide</h3>
+                <p>Go from a first window to a full desktop app in 7 steps: Elements, Flexbox Styling, State &amp; Events, Forms &amp; Focus, Components &amp; Themes, Animations &amp; Background Work, and Headless Testing.</p>
+              </div>
+              <span class="path-arrow">&rarr;</span>
+            </a>
+
+            <a href="gallery.html" class="path-item">
+              <div>
+                <h3>Part 2 — Component &amp; Styling Gallery</h3>
+                <p>Look up any built-in widget, layout primitive, canvas chart, drag-and-drop pattern, overlay, or theme preset with copyable Valk snippets and real app screenshots.</p>
+              </div>
+              <span class="path-arrow">&rarr;</span>
+            </a>
+
+            <a href="https://github.com/0xlorenz/valk-gui/blob/main/docs/api.md" class="path-item" target="_blank" rel="noopener">
+              <div>
+                <h3>Part 3 — Full API Reference</h3>
+                <p>Auto-generated signatures and doc comments for every class, struct, enum, and function in <code>valk-gui</code>.</p>
+              </div>
+              <span class="path-arrow">↗</span>
+            </a>
+          </div>
+        </section>
+
+        <section class="doc-section">
+          <div class="section-heading">
+            <h2>3. Minimal Example</h2>
+          </div>
+          <p>Store state on a plain class implementing <code>gui.Render</code>, return a tree of <code>gui.Div</code> elements from <code>render(win)</code>, and launch the window with <code>gui.run()</code>:</p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>main.valk</span>
+              <button type="button" class="copy-btn">Copy</button>
+            </div>
+            <pre><code class="lang-valk">use gui
+
+class Counter is gui.Render {
+    count: int (0)
+
+    fn render(win: gui.Window) gui.Div {
+        return gui.div().size_full().center().gap(16).text_xl()
+            .child("Hello, Valk!")
+            .child(gui.div().flex().items_center().gap(12)
+                .child(gui.button(win, "−").w(40).on_click(fn(e) { this.count-- }))
+                .child(gui.div().w(60).text_center().child("%{this.count}"))
+                .child(gui.button_primary(win, "+").id("increment").w(40).on_click(fn(e) { this.count++ })))
+    }
+}
+
+fn main() {
+    gui.run(Counter{}, .{ title: "Hello", width: 480, height: 320 }) ! print("Could not open a window\n")
+}</code></pre>
+          </div>
+
+          <div class="page-pager">
+            <a href="tutorial.html" class="pager-link next">
+              <span class="pager-dir">Next &rarr;</span>
+              <span class="pager-title">Step-by-Step Guide</span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
