@@ -16,7 +16,7 @@ vman install github.com/0xlorenz/valk-gui
 
 ## Quick start
 
-```rust
+```v
 use gui
 
 class Counter is gui.Render {
@@ -50,7 +50,7 @@ Want to walk through layouts, forms, modals, animations, and testing? Follow the
 
 ## Headless testing
 
-```rust
+```v
 test "the counter counts" {
     let app = Counter{}
     let win = gui.headless(app, 480, 320)
